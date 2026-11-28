@@ -54,6 +54,7 @@ signals:
 
 private:
     void setupUI();
+    void groupIntoCards(QVBoxLayout* lay);
     QHBoxLayout* createSpinRow(const QString& label, QDoubleSpinBox*& spin,
                                 double min, double max, double val,
                                 double step, int decimals);

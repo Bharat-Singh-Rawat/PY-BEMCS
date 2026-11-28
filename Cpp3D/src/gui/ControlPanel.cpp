@@ -2,6 +2,10 @@
 #include <cmath>
 #include <QScrollArea>
 #include <QHBoxLayout>
+#include <QButtonGroup>
+#include <QFrame>
+#include <QRegularExpression>
+#include <QStyle>
 
 namespace BEMCS {
 
@@ -72,7 +76,8 @@ void ControlPanel::removeGridUI() {
 void ControlPanel::setupUI() {
     auto scrollArea = new QScrollArea();
     scrollArea->setWidgetResizable(true);
-    scrollArea->setFixedWidth(380);
+    scrollArea->setFixedWidth(372);
+    scrollArea->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
 
     auto panel = new QWidget();
     auto mainLay = new QVBoxLayout(panel);
@@ -210,31 +215,32 @@ void ControlPanel::setupUI() {
     mainLay->addSpacing(15);
 
     // ── CONTROL BUTTONS ────────────────────────────────────────────────
-    auto btnBuild = new QPushButton("1. BUILD DOMAIN");
-    btnBuild->setStyleSheet("QPushButton { background-color: #2196F3; color: white; "
-                            "font-weight: bold; padding: 8px; }");
+    mainLay->addWidget(new QLabel("<b>RUN</b>"));
+    auto runRow = new QHBoxLayout();
+    auto btnBuild = new QPushButton("Build Domain");
+    btnBuild->setToolTip("Build the 3D grid and solve the initial field");
     connect(btnBuild, &QPushButton::clicked, this, &ControlPanel::buildDomainRequested);
-    mainLay->addWidget(btnBuild);
+    runRow->addWidget(btnBuild);
 
-    btnStartStop_ = new QPushButton("2. START SIMULATION");
-    btnStartStop_->setStyleSheet("QPushButton { background-color: #4CAF50; color: white; "
-                                  "font-weight: bold; padding: 8px; }");
+    btnStartStop_ = new QPushButton("Start");
+    btnStartStop_->setObjectName("primary");
+    btnStartStop_->setToolTip("Start or pause the simulation");
     connect(btnStartStop_, &QPushButton::clicked, [this]() {
         isRunning_ = !isRunning_;
-        btnStartStop_->setText(isRunning_ ? "STOP SIMULATION" : "2. START SIMULATION");
-        btnStartStop_->setStyleSheet(isRunning_
-            ? "QPushButton { background-color: #f44336; color: white; font-weight: bold; padding: 8px; }"
-            : "QPushButton { background-color: #4CAF50; color: white; font-weight: bold; padding: 8px; }");
+        btnStartStop_->setText(isRunning_ ? "Pause" : "Start");
+        btnStartStop_->setProperty("role", isRunning_ ? "destructive" : "");
+        btnStartStop_->style()->unpolish(btnStartStop_);
+        btnStartStop_->style()->polish(btnStartStop_);
         emit startStopToggled(isRunning_);
     });
-    mainLay->addWidget(btnStartStop_);
+    runRow->addWidget(btnStartStop_);
+    mainLay->addLayout(runRow);
 
-    auto btnImport = new QPushButton("Import STEP Geometry...");
-    btnImport->setStyleSheet("QPushButton { background-color: #FF9800; color: white; padding: 6px; }");
+    auto btnImport = new QPushButton("Import STEP Geometry…");
     connect(btnImport, &QPushButton::clicked, this, &ControlPanel::importGeometryRequested);
     mainLay->addWidget(btnImport);
 
-    auto btnMesh = new QPushButton("Meshing Options...");
+    auto btnMesh = new QPushButton("Meshing Options…");
     connect(btnMesh, &QPushButton::clicked, this, &ControlPanel::meshSettingsRequested);
     mainLay->addWidget(btnMesh);
 
@@ -252,10 +258,19 @@ void ControlPanel::setupUI() {
     // ── VIEW CONTROLS ──────────────────────────────────────────────────
     mainLay->addWidget(new QLabel("<b>VIEW CONTROLS</b>"));
 
+    // Segmented control: Front (XY) / Side (XZ) / 3D (iso)
     auto viewRow = new QHBoxLayout();
-    auto btnXY = new QPushButton("XY");
-    auto btnXZ = new QPushButton("XZ");
-    auto btnIso = new QPushButton("ISO");
+    viewRow->setSpacing(2);
+    auto btnXY = new QPushButton("Front");
+    auto btnXZ = new QPushButton("Side");
+    auto btnIso = new QPushButton("3D");
+    auto viewGroup = new QButtonGroup(this);
+    for (auto* b : {btnXY, btnXZ, btnIso}) {
+        b->setObjectName("segment");
+        b->setCheckable(true);
+        viewGroup->addButton(b);
+    }
+    btnIso->setChecked(true);
     connect(btnXY, &QPushButton::clicked, this, &ControlPanel::viewXYRequested);
     connect(btnXZ, &QPushButton::clicked, this, &ControlPanel::viewXZRequested);
     connect(btnIso, &QPushButton::clicked, this, &ControlPanel::viewIsoRequested);
@@ -286,6 +301,7 @@ void ControlPanel::setupUI() {
     sliceRow->addWidget(new QLabel("Slice:"));
     auto comboSlice = new QComboBox();
     comboSlice->addItems({"XY (Z-slice)", "XZ (Y-slice)", "YZ (X-slice)"});
+    comboSlice->setCurrentIndex(1);   // along the beam axis
     connect(comboSlice, QOverload<int>::of(&QComboBox::currentIndexChanged),
             this, &ControlPanel::slicePlaneChanged);
     sliceRow->addWidget(comboSlice);
@@ -333,11 +349,72 @@ void ControlPanel::setupUI() {
 
     mainLay->addStretch();
 
+    groupIntoCards(mainLay);
+    mainLay->setContentsMargins(12, 4, 12, 12);
+    mainLay->setSpacing(4);
+
     scrollArea->setWidget(panel);
 
     auto outerLay = new QVBoxLayout(this);
     outerLay->setContentsMargins(0, 0, 0, 0);
     outerLay->addWidget(scrollArea);
+}
+
+// Re-flow the flat column of widgets into macOS-style cards: every
+// "<b>N. TITLE</b>" header label becomes a small grey title, and the widgets
+// and rows that follow it (up to the next header) move into a white rounded
+// QFrame#card. Spacer items between sections are dropped.
+void ControlPanel::groupIntoCards(QVBoxLayout* lay) {
+    std::vector<QLayoutItem*> items;
+    while (lay->count() > 0) items.push_back(lay->takeAt(0));
+
+    auto prettyTitle = [](QString t) {
+        t.remove(QRegularExpression("<[^>]*>"));
+        t.remove(QRegularExpression("^\\s*\\d+\\.\\s*"));
+        QStringList words = t.toLower().split(' ', Qt::SkipEmptyParts);
+        for (auto& w : words) {
+            if (w == "&" || w == "rf" || w == "3d") { w = w.toUpper(); continue; }
+            w[0] = w[0].toUpper();
+            int dash = w.indexOf('-');
+            if (dash >= 0 && dash + 1 < w.size()) w[dash + 1] = w[dash + 1].toUpper();
+        }
+        return words.join(' ');
+    };
+
+    QVBoxLayout* cardLay = nullptr;
+    for (QLayoutItem* it : items) {
+        auto* lbl = it->widget() ? qobject_cast<QLabel*>(it->widget()) : nullptr;
+        if (lbl && lbl->text().startsWith("<b>")) {
+            lbl->setText(prettyTitle(lbl->text()));
+            lbl->setObjectName("cardTitle");
+            lay->addWidget(lbl);
+            delete it;
+            auto* card = new QFrame();
+            card->setObjectName("card");
+            cardLay = new QVBoxLayout(card);
+            cardLay->setContentsMargins(12, 10, 12, 10);
+            cardLay->setSpacing(6);
+            lay->addWidget(card);
+            continue;
+        }
+        if (it->spacerItem() && it->spacerItem()->expandingDirections() == 0) {
+            delete it;               // fixed spacing between old sections
+            continue;
+        }
+        // addItem() would not reparent widgets into the card; addWidget()
+        // and addLayout() do.
+        QLayout* target = (cardLay && !it->spacerItem()) ? static_cast<QLayout*>(cardLay) : lay;
+        auto* box = static_cast<QBoxLayout*>(target);
+        if (QWidget* w = it->widget()) {
+            box->addWidget(w);
+            delete it;
+        } else if (QLayout* l = it->layout()) {
+            l->setParent(nullptr);
+            box->addLayout(l);
+        } else {
+            target->addItem(it);
+        }
+    }
 }
 
 SimParams ControlPanel::getParams() const {

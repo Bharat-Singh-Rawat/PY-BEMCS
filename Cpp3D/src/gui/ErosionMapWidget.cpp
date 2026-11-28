@@ -13,7 +13,7 @@ ErosionMapWidget::ErosionMapWidget(QWidget* parent)
     setMinimumSize(340, 260);
     setAutoFillBackground(true);
     QPalette pal = palette();
-    pal.setColor(QPalette::Window, QColor("#1a1a2e"));
+    pal.setColor(QPalette::Window, QColor("#FFFFFF"));
     setPalette(pal);
 }
 
@@ -44,23 +44,18 @@ void ErosionMapWidget::clear() {
 }
 
 QColor ErosionMapWidget::colormap(double t) {
-    // Jet-like: blue → cyan → green → yellow → red, piecewise linear
-    t = std::clamp(t, 0.0, 1.0);
-    double r, g, b;
-    if (t < 0.25) {
-        double u = t / 0.25;           // 0 → 1
-        r = 0.0; g = u; b = 1.0;
-    } else if (t < 0.50) {
-        double u = (t - 0.25) / 0.25;
-        r = 0.0; g = 1.0; b = 1.0 - u;
-    } else if (t < 0.75) {
-        double u = (t - 0.50) / 0.25;
-        r = u; g = 1.0; b = 0.0;
-    } else {
-        double u = (t - 0.75) / 0.25;
-        r = 1.0; g = 1.0 - u; b = 0.0;
-    }
-    return QColor::fromRgbF(r, g, b);
+    // Magma-like perceptual ramp (light-theme friendly): pale → orange → deep purple
+    static const double stops[][3] = {
+        {0.988, 0.992, 0.749}, {0.996, 0.808, 0.569}, {0.992, 0.573, 0.408},
+        {0.871, 0.286, 0.408}, {0.549, 0.161, 0.506}, {0.231, 0.059, 0.439},
+        {0.000, 0.000, 0.016}};
+    const int n = 7;
+    t = std::clamp(t, 0.0, 1.0) * (n - 1);
+    int i = std::min(static_cast<int>(t), n - 2);
+    double u = t - i;
+    return QColor::fromRgbF(stops[i][0] + u * (stops[i + 1][0] - stops[i][0]),
+                            stops[i][1] + u * (stops[i + 1][1] - stops[i][1]),
+                            stops[i][2] + u * (stops[i + 1][2] - stops[i][2]));
 }
 
 void ErosionMapWidget::paintEvent(QPaintEvent*) {
@@ -69,7 +64,7 @@ void ErosionMapWidget::paintEvent(QPaintEvent*) {
 
     const int W = width();
     const int H = height();
-    p.fillRect(rect(), QColor("#1a1a2e"));
+    p.fillRect(rect(), QColor("#FFFFFF"));
 
     // Layout: title, plot area, colorbar, axis labels
     const int ml = 58, mt = 34, mb = 46;
@@ -82,7 +77,7 @@ void ErosionMapWidget::paintEvent(QPaintEvent*) {
     if (pw <= 20 || ph <= 20) return;
 
     // Title
-    p.setPen(QColor("#e0e0e0"));
+    p.setPen(QColor("#1D1D1F"));
     p.setFont(QFont("Sans", 9, QFont::Bold));
     p.drawText(ml, mt - 14, "Accel Grid Erosion Depth (downstream face)");
 
@@ -91,7 +86,7 @@ void ErosionMapWidget::paintEvent(QPaintEvent*) {
                            !depth_.empty() &&
                            (int)depth_.size() == nx_ * ny_);
     if (!haveData) {
-        p.setPen(QColor("#777"));
+        p.setPen(QColor("#8E8E93"));
         p.setFont(QFont("Sans", 10));
         p.drawText(rect(), Qt::AlignCenter,
                    "Build domain and run the simulation to populate.");
@@ -127,11 +122,11 @@ void ErosionMapWidget::paintEvent(QPaintEvent*) {
     p.drawImage(ml, mt, scaled);
 
     // Frame around plot
-    p.setPen(QPen(QColor("#555"), 1));
+    p.setPen(QPen(QColor("#D2D2D7"), 1));
     p.drawRect(ml, mt, pw, ph);
 
     // Tick labels (x = transverse-mm, y = transverse-mm)
-    p.setPen(QColor("#bbb"));
+    p.setPen(QColor("#6E6E73"));
     p.setFont(QFont("Monospace", 8));
     for (int i = 0; i <= 5; i++) {
         double xv = i * Lx_ / 5.0;
@@ -144,7 +139,7 @@ void ErosionMapWidget::paintEvent(QPaintEvent*) {
     }
 
     // Axis labels
-    p.setPen(QColor("#ddd"));
+    p.setPen(QColor("#3A3A3C"));
     p.setFont(QFont("Sans", 9));
     p.drawText(ml + pw / 2 - 30, H - 8, "x [mm]");
     p.save();
@@ -164,24 +159,24 @@ void ErosionMapWidget::paintEvent(QPaintEvent*) {
         p.setPen(colormap(t));
         p.drawLine(cbx, cby + j, cbx + cbw - 1, cby + j);
     }
-    p.setPen(QPen(QColor("#555"), 1));
+    p.setPen(QPen(QColor("#D2D2D7"), 1));
     p.drawRect(cbx, cby, cbw, cbh);
 
     // Colorbar ticks: min, 25%, 50%, 75%, max
-    p.setPen(QColor("#bbb"));
+    p.setPen(QColor("#6E6E73"));
     p.setFont(QFont("Monospace", 8));
     for (int i = 0; i <= 4; i++) {
         double frac = 1.0 - i / 4.0;            // top → bottom
         double val  = frac * scaleMax;
         int ty = cby + i * cbh / 4;
-        p.setPen(QColor("#555"));
+        p.setPen(QColor("#D2D2D7"));
         p.drawLine(cbx + cbw, ty, cbx + cbw + 3, ty);
-        p.setPen(QColor("#bbb"));
+        p.setPen(QColor("#6E6E73"));
         p.drawText(cbx + cbw + 5, ty + 4, QString::number(val, 'f', 2));
     }
 
     // Colorbar unit label
-    p.setPen(QColor("#ddd"));
+    p.setPen(QColor("#3A3A3C"));
     p.setFont(QFont("Sans", 8));
     p.drawText(cbx - 2, cby - 6, "depth [\xce\xbcm]");  // UTF-8 'µ'
 }

@@ -16,8 +16,10 @@
 // ============================================================================
 
 #include "gui/MainWindow.h"
+#include "gui/Theme.h"
 #include <QApplication>
 #include <QSurfaceFormat>
+#include <QTimer>
 
 #ifdef USE_VTK
 #include <QVTKOpenGLNativeWidget.h>
@@ -26,69 +28,39 @@
 
 int main(int argc, char* argv[]) {
 #ifdef USE_VTK
-    // VTK requires this before QApplication
+    // VTK requires this before QApplication. 8x MSAA for smooth edges
+    // (FXAA is added per renderer as well).
+    // The Qt surface itself must not be multisampled (a multisampled default
+    // framebuffer stops QVTKOpenGLNativeWidget from rendering on Mesa);
+    // VTK multisamples its own render target and adds FXAA instead.
+    const int msaa = qEnvironmentVariableIsSet("BEMCS_MSAA") ? qEnvironmentVariableIntValue("BEMCS_MSAA") : 8;
     QSurfaceFormat::setDefaultFormat(QVTKOpenGLNativeWidget::defaultFormat());
-    vtkOpenGLRenderWindow::SetGlobalMaximumNumberOfMultiSamples(0);
+    vtkOpenGLRenderWindow::SetGlobalMaximumNumberOfMultiSamples(msaa);
 #endif
 
+    QApplication::setHighDpiScaleFactorRoundingPolicy(
+        Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);
     QApplication app(argc, argv);
     app.setApplicationName("PYBEMCS-3D");
     app.setApplicationVersion("1.0.0");
     app.setOrganizationName("Dr. Bharat Singh Rawat");
 
-    // Apply dark theme stylesheet
-    app.setStyleSheet(R"(
-        QMainWindow { background-color: #2b2b2b; }
-        QWidget { color: #e0e0e0; background-color: #2b2b2b; }
-        QGroupBox {
-            border: 1px solid #555;
-            border-radius: 4px;
-            margin-top: 8px;
-            padding-top: 12px;
-            font-weight: bold;
-        }
-        QGroupBox::title {
-            subcontrol-origin: margin;
-            left: 8px;
-            padding: 0 4px;
-        }
-        QLabel { background-color: transparent; }
-        QDoubleSpinBox, QSpinBox, QComboBox, QLineEdit {
-            background-color: #3c3c3c;
-            border: 1px solid #555;
-            border-radius: 3px;
-            padding: 3px;
-            color: #e0e0e0;
-        }
-        QPushButton {
-            background-color: #404040;
-            border: 1px solid #555;
-            border-radius: 4px;
-            padding: 5px 12px;
-            color: #e0e0e0;
-        }
-        QPushButton:hover { background-color: #505050; }
-        QPushButton:pressed { background-color: #606060; }
-        QCheckBox { background-color: transparent; }
-        QScrollArea { border: none; }
-        QScrollBar:vertical {
-            background: #2b2b2b;
-            width: 12px;
-        }
-        QScrollBar::handle:vertical {
-            background: #555;
-            border-radius: 4px;
-            min-height: 20px;
-        }
-        QMenuBar { background-color: #333; color: #e0e0e0; }
-        QMenuBar::item:selected { background-color: #505050; }
-        QMenu { background-color: #333; color: #e0e0e0; }
-        QMenu::item:selected { background-color: #2196F3; }
-        QStatusBar { background-color: #333; color: #aaa; }
-    )");
+    BEMCS::Theme::apply(app);
 
     BEMCS::MainWindow window;
+    window.resize(1500, 920);
     window.show();
+
+    // --screenshot FILE [STEPS]: build the default domain, run, save, quit
+    const QStringList args = app.arguments();
+    const int si = args.indexOf("--screenshot");
+    if (si >= 0 && si + 1 < args.size()) {
+        const QString path = args[si + 1];
+        const int steps = (si + 2 < args.size()) ? args[si + 2].toInt() : 300;
+        QTimer::singleShot(800, &window, [&window, path, steps]() {
+            window.runDemoAndScreenshot(path, steps);
+        });
+    }
 
     return app.exec();
 }
