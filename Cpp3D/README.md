@@ -35,6 +35,13 @@ Rendered from the corrected 3D physics core (symmetry side walls, converged Pois
 ### Space-Charge Neutralization
 
 <p align="center">
+  <img src="docs/media/neutralization_3d.gif" alt="Beam with and without space-charge neutralization (3D)" width="720"><br>
+  <i>3D half-section view: without neutralization (top) the beamlet spreads and slows; with neutralizing electrons (bottom, green: the plume electron cloud, drawn as markers sampled from the Boltzmann density) it stays narrow. <a href="docs/media/neutralization_3d.mp4">MP4</a>. Rendered with <a href="tools/render_comparison_vtk.py"><code>tools/render_comparison_vtk.py</code></a>.</i>
+</p>
+
+The same two runs as a cut through the beam axis, showing the potential:
+
+<p align="center">
   <img src="docs/media/neutralization_comparison.gif" alt="Beam with and without space-charge neutralization" width="760"><br>
   <i>Isolated beamlet (8 × 8 × 20 mm domain, open downstream face), screen +800 V, accel −300 V. <b>Top:</b> no neutralizing electrons. The beam's own space charge raises the drift-region potential up to about 207 V above the accel grid, and the beamlet spreads (95% divergence 17.8°, rms radius 1.96 mm at z = 15–19 mm). <b>Bottom:</b> plume electrons (<code>plumeFloating</code>, global charge balance). The potential stays flat within about 12 V and the beam stays narrow (14.7°, 1.53 mm). <a href="docs/media/neutralization_comparison.mp4">MP4</a>.</i>
 </p>

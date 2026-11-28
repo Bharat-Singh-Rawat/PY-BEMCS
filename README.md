@@ -153,11 +153,11 @@ When generating the simulation domain (`build_domain`), the physics engine autom
 ### ⚡ Space-Charge Neutralization
 
 <p align="center">
-  <img src="Cpp3D/docs/media/neutralization_comparison.gif" alt="Beam with and without space-charge neutralization" width="760">
+  <img src="Cpp3D/docs/media/neutralization_3d.gif" alt="Beam with and without space-charge neutralization (3D)" width="720">
 </p>
 
 <p align="center">
-  <i>Same beamlet without (top) and with (bottom) neutralizing plume electrons. Uncompensated, the beam charges the drift region by about 200 V and blows up (divergence 17.8°). With electrons the potential stays flat and the beam stays narrow (14.7°, 22% smaller radius).</i>
+  <i>Same beamlet without (top) and with (bottom) neutralizing electrons (green: the plume electron cloud, sampled from its Boltzmann density). Uncompensated, the beam charges the drift region by about 200 V, slows down and blows up (divergence 17.8°). With electrons the potential stays flat and the beam stays narrow (14.7°, 22% smaller radius). <a href="Cpp3D/docs/media/neutralization_3d.mp4">MP4</a>.</i>
 </p>
 
 ### 📈 Validated Against Measurements
