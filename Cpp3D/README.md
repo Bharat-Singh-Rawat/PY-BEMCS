@@ -17,11 +17,11 @@ A full 3D C++ extension of the PYBEMCS code for studying beam extraction and spu
 
 ### Physics Engine
 - **3D PIC Solver** — Full 3D electrostatic Particle-In-Cell with Boris particle pusher
-- **Poisson Solver** — Conjugate Gradient with Jacobi preconditioner and Boltzmann electron fluid model
-- **Charge Exchange (CEX)** — Rapp-Francis cross section for Xe+ on Xe collisions
-- **Sputtering/Erosion** — Empirical Xe+ on Mo yield model with damage accumulation and dynamic cell removal
-- **Thermal Model** — 3D finite-difference heat conduction, radiative cooling (Stefan-Boltzmann), and particle impact heating
-- **Secondary Electron Emission** — Energy-dependent SEE yield from grid surfaces
+- **Poisson Solver** — Jacobi-preconditioned Conjugate Gradient on a symmetric system, with Newton iteration for the Boltzmann electron fluid
+- **Charge Exchange (CEX)** — Miller et al. (2002) cross section for Xe+ on Xe, evaluated at the physical ion energy
+- **Sputtering/Erosion** — Empirical Xe+ on Mo yield; damage counted in sputtered atoms per cell, with dynamic cell removal
+- **Thermal Model** — implicit (unconditionally stable) 3D heat conduction, radiation from exposed faces, and ion impact heating
+- **Secondary Electron Emission** — constant ion-induced yield (default 0.02 for Xe+ on Mo), cosine emission from the hit surface
 - **RF Co-Extraction** — Time-varying grid potentials for electron extraction studies
 
 ### Geometry & Meshing
@@ -370,8 +370,16 @@ The codebase includes fixes for building with MSVC (Visual Studio 2022):
 ```
 Solved with Preconditioned Conjugate Gradient on a uniform 3D grid. Boltzmann electron density provides the plasma sheath:
 ```
-n_e = n₀ · exp((V - V_plasma) / T_e)
+n_e = n₀ · exp((min(V, V_plasma) - V_plasma) / T_e)
 ```
+The exponential is handled with Newton's method, warm-started from the previous step.
+
+**Boundary conditions**
+- Electrodes and the z = 0 plasma face: fixed potential (Dirichlet), imposed exactly.
+- x/y faces: symmetry planes of a periodic aperture array, so zero normal field (Neumann) and specular particle reflection.
+- z = Lz: fixed plume potential (`downstreamV_V`, default 0 V), or zero normal field if `downstreamNeumann` is set.
+
+Charge is deposited with cloud-in-cell weights that match the trilinear field interpolation, so particles feel no self-force.
 
 ### Boris Particle Pusher
 Standard leapfrog Boris algorithm with full 3D electric and magnetic field support:
@@ -384,12 +392,41 @@ Standard leapfrog Boris algorithm with full 3D electric and magnetic field suppo
 ```
 Y(E) = min(1.05×10⁻⁴ · max(E - 30, 0)^1.5, 1.0)
 ```
+Each impact removes `Y · macroWeight · accelFactor` atoms. `damage` is the fraction of a cell's atoms removed (n_Mo ≈ 6.45×10²⁸ m⁻³), and a cell is deleted when it reaches **Cell Fail Thresh** (default 1.0 = the whole voxel). The erosion rate no longer depends on the timestep.
 
 ### CEX Cross Section (Xe+ + Xe → Xe + Xe+)
-Rapp-Francis parameterization:
+Miller et al., J. Appl. Phys. 91, 984 (2002), with E the lab-frame ion energy in eV:
 ```
-σ(g) = (-0.8821·ln(g) + 15.1262)² × 10⁻²⁰ m²
+σ(E) = (87.3 − 13.6·log₁₀ E) × 10⁻²⁰ m²
 ```
+
+### Dimensional Scaling (10× / 100×)
+Self-similar scaling by s: lengths, voltages and temperatures ÷ s; plasma and neutral densities × s; timestep ÷ √s. This preserves the E-field, beam perveance, Debye length relative to the geometry, and CEX collisionality. Sputter, SEE and CEX cross-sections are evaluated at the physical energy.
+
+## Physics Validation Tests
+
+The physics core builds as a separate library (`bemcs_core`) with no Qt or VTK dependency. A test suite compares it against analytic results:
+
+```bash
+cmake -S Cpp3D -B build-tests -DBUILD_GUI=OFF
+cmake --build build-tests -j
+ctest --test-dir build-tests --output-on-failure   # or ./build-tests/bemcs_tests
+```
+
+| Test | Analytic reference |
+|---|---|
+| Parallel plates | V linear in z everywhere; Ex = Ey = 0 on the symmetry walls |
+| Uniform space charge | V = ρ z (L − z) / 2ε₀ |
+| CIC deposition | total charge conserved, including at faces |
+| Boris in uniform B | \|v\| conserved; orbit closes after one cyclotron period |
+| Boris in uniform E | v = qEt/m |
+| Particle storage | 250k particles survive growing past the initial reservation |
+| Side walls / thin electrode | specular reflection; no tunnelling through a one-cell sheet |
+| Maxwellian injection | σ = √(kT/m); flux-weighted ⟨v_n⟩ = σ√(π/2) |
+| CEX cross-section | Miller (2002) values |
+| Sputter units | damage = Y · W · accel / atoms per cell |
+| Thermal | radiated power = deposited power at steady state |
+| Two-grid optics | Poisson–Boltzmann converges; electrodes exactly at their voltage |
 
 ---
 

@@ -7,14 +7,51 @@ set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 set(CMAKE_AUTOUIC ON)
 
+# Default to an optimised build (a plain configure would otherwise use -O0)
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
 # ── Options ──────────────────────────────────────────────────────────────────
 option(USE_OPENMP    "Enable OpenMP parallelism"          ON)
 option(USE_VTK       "Enable VTK 3D visualization"        ON)
 option(USE_OCCT      "Enable OpenCASCADE STEP import"     ON)
+option(BUILD_GUI     "Build the Qt desktop application"   ON)
+option(BUILD_TESTS   "Build the physics validation tests" ON)
 
 # ── OpenMP ───────────────────────────────────────────────────────────────────
 if(USE_OPENMP)
     find_package(OpenMP REQUIRED)
+endif()
+
+# ── Physics core (no Qt/VTK dependency) ──────────────────────────────────────
+set(CORE_SOURCES
+    src/core/Grid3D.cpp
+    src/core/PoissonSolver3D.cpp
+    src/core/BorisPusher3D.cpp
+    src/core/ParticleManager.cpp
+    src/core/CollisionHandler.cpp
+    src/core/SputteringModel.cpp
+    src/core/ThermalSolver3D.cpp
+    src/core/Simulator3D.cpp
+)
+add_library(bemcs_core STATIC ${CORE_SOURCES})
+target_include_directories(bemcs_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+set_target_properties(bemcs_core PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+if(USE_OPENMP)
+    target_link_libraries(bemcs_core PUBLIC OpenMP::OpenMP_CXX)
+endif()
+
+if(BUILD_TESTS)
+    enable_testing()
+    add_executable(bemcs_tests tests/test_physics.cpp)
+    target_link_libraries(bemcs_tests PRIVATE bemcs_core)
+    set_target_properties(bemcs_tests PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+    add_test(NAME physics COMMAND bemcs_tests)
+endif()
+
+if(NOT BUILD_GUI)
+    return()
 endif()
 
 # ── Eigen (header-only) ─────────────────────────────────────────────────────
@@ -43,17 +80,6 @@ if(USE_OCCT)
 endif()
 
 # ── Source files ─────────────────────────────────────────────────────────────
-set(CORE_SOURCES
-    src/core/Grid3D.cpp
-    src/core/PoissonSolver3D.cpp
-    src/core/BorisPusher3D.cpp
-    src/core/ParticleManager.cpp
-    src/core/CollisionHandler.cpp
-    src/core/SputteringModel.cpp
-    src/core/ThermalSolver3D.cpp
-    src/core/Simulator3D.cpp
-)
-
 set(GEOMETRY_SOURCES
     src/geometry/Mesh3D.cpp
     src/geometry/MeshGenerator.cpp
@@ -71,7 +97,6 @@ set(GUI_SOURCES
 
 add_executable(${PROJECT_NAME}
     src/main.cpp
-    ${CORE_SOURCES}
     ${GEOMETRY_SOURCES}
     ${GUI_SOURCES}
 )
@@ -82,6 +107,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
 
 # ── Link libraries ──────────────────────────────────────────────────────────
 target_link_libraries(${PROJECT_NAME} PRIVATE
+    bemcs_core
     Eigen3::Eigen
     Qt6::Widgets
     Qt6::OpenGLWidgets

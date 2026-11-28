@@ -44,6 +44,7 @@ public:
     double getMeanIonEnergy() const;
     int getIonCount() const { return static_cast<int>(ions_.count); }
     int getElectronCount() const { return static_cast<int>(electrons_.count); }
+    const PoissonSolver3D::Stats& getFieldSolveStats() const { return poisson_.lastStats(); }
 
     // Erosion map diagnostics: 2D heat-map of cumulative groove depth at the
     // downstream face of the acceleration grid. depth_um is indexed as

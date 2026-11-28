@@ -17,6 +17,9 @@ bool SputteringModel::accumulateDamage(Grid3D& grid,
                                         const SimParams& params) {
     if (hits.hitIndices.empty()) return false;
 
+    const double cellVol_m3 = (grid.dx * 1e-3) * (grid.dy * 1e-3) * (grid.dz * 1e-3);
+    const double atomsPerCell = MOLY_NUMBER_DENSITY * cellVol_m3;
+
     for (size_t h = 0; h < hits.hitIndices.size(); h++) {
         double E_eV = hits.hitEnergies_eV[h];
         // Evaluate the yield at the physical ion energy. Under Dim. Scaling
@@ -30,13 +33,17 @@ bool SputteringModel::accumulateDamage(Grid3D& grid,
         int iz = hits.hitIz[h];
         size_t id = grid.idx(ix, iy, iz);
 
-        grid.damage[id] += Y * params.accelFactor;
+        // Each macro-ion stands for macroWeight real ions, and accelFactor
+        // compresses that many steps' worth of real time into one. damage is
+        // the fraction of the cell's atoms sputtered away, so the rate no
+        // longer depends on dt (macroWeight is proportional to dt).
+        grid.damage[id] += Y * params.macroWeight * params.accelFactor / atomsPerCell;
     }
 
     // Check for broken cells
     bool anyRemoved = false;
     for (size_t i = 0; i < grid.totalCells; i++) {
-        if (grid.damage[i] > params.cellFailThreshold && grid.isBound[i]) {
+        if (grid.damage[i] >= params.cellFailThreshold && grid.isBound[i]) {
             grid.isBound[i] = 0;
             grid.damage[i] = 0.0;
 

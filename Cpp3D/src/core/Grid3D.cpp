@@ -13,9 +13,14 @@ void Grid3D::initialize(const SimParams& params) {
     Lx = params.Lx; Ly = params.Ly; Lz = params.Lz;
     dx = params.dx; dy = params.dy; dz = params.dz;
 
-    nx = static_cast<int>(Lx / dx) + 1;
-    ny = static_cast<int>(Ly / dy) + 1;
-    nz = static_cast<int>(Lz / dz) + 1;
+    // Round, don't truncate: L/dx = 59.999999 must give 61 nodes, not 60.
+    nx = static_cast<int>(std::lround(Lx / dx)) + 1;
+    ny = static_cast<int>(std::lround(Ly / dy)) + 1;
+    nz = static_cast<int>(std::lround(Lz / dz)) + 1;
+    // Snap the domain to the node lattice so bounds checks match the grid.
+    Lx = (nx - 1) * dx; Ly = (ny - 1) * dy; Lz = (nz - 1) * dz;
+    downstreamNeumann = params.downstreamNeumann;
+    downstreamV = params.downstreamV_V;
     totalCells = static_cast<size_t>(nx) * ny * nz;
 
     V.assign(totalCells, 0.0);
@@ -107,6 +112,14 @@ void Grid3D::buildDomain(const SimParams& params) {
         }
     }
 
+    // Downstream plane potential (used only when it is a Dirichlet boundary)
+    if (!downstreamNeumann) {
+        for (int iy = 0; iy < ny; iy++)
+            for (int ix = 0; ix < nx; ix++)
+                if (!isBound[idx(ix, iy, nz - 1)])
+                    V_fixed[idx(ix, iy, nz - 1)] = downstreamV;
+    }
+
     // Mark interior cells (not boundary, not domain edge)
     #pragma omp parallel for collapse(3)
     for (int iz = 0; iz < nz; iz++) {
@@ -140,30 +153,60 @@ void Grid3D::rebuildInteriorMask() {
 }
 
 void Grid3D::computeEField() {
-    double dx_m = dx * 1e-3;
-    double dy_m = dy * 1e-3;
-    double dz_m = dz * 1e-3;
+    const double dx_m = dx * 1e-3;
+    const double dy_m = dy * 1e-3;
+    const double dz_m = dz * 1e-3;
+
+    // One component of -grad V along an axis at node (i) with neighbours
+    // (im, ip). Rules:
+    //  - symmetry face (x/y edges, or a Neumann z face): normal E = 0;
+    //  - solid node next to vacuum: one-sided difference into the vacuum, so
+    //    the surface node carries the full surface field (a central
+    //    difference across the conductor surface would halve it);
+    //  - otherwise: central difference.
+    auto comp = [](double Vm, double V0, double Vp, bool solid,
+                   bool mSolid, bool pSolid, double h) -> double {
+        if (solid) {
+            if (!pSolid && mSolid) return -(Vp - V0) / h;
+            if (!mSolid && pSolid) return -(V0 - Vm) / h;
+            if (mSolid && pSolid)  return 0.0;            // inside conductor
+        }
+        return -(Vp - Vm) / (2.0 * h);
+    };
 
     #pragma omp parallel for collapse(3)
     for (int iz = 0; iz < nz; iz++) {
         for (int iy = 0; iy < ny; iy++) {
             for (int ix = 0; ix < nx; ix++) {
                 size_t id = idx(ix, iy, iz);
+                bool solid = isBound[id] && iz > 0;   // z=0 plane is plasma, not metal
 
-                int ixp = std::min(ix + 1, nx - 1);
-                int ixm = std::max(ix - 1, 0);
-                int iyp = std::min(iy + 1, ny - 1);
-                int iym = std::max(iy - 1, 0);
-                int izp = std::min(iz + 1, nz - 1);
-                int izm = std::max(iz - 1, 0);
-
-                double hx = (ixp - ixm) * dx_m;
-                double hy = (iyp - iym) * dy_m;
-                double hz = (izp - izm) * dz_m;
-
-                Ex[id] = -(V[idx(ixp, iy, iz)] - V[idx(ixm, iy, iz)]) / hx;
-                Ey[id] = -(V[idx(ix, iyp, iz)] - V[idx(ix, iym, iz)]) / hy;
-                Ez[id] = -(V[idx(ix, iy, izp)] - V[idx(ix, iy, izm)]) / hz;
+                // X (symmetry faces at ix = 0 and nx-1)
+                if (ix == 0 || ix == nx - 1) {
+                    Ex[id] = 0.0;
+                } else {
+                    size_t m = idx(ix - 1, iy, iz), p = idx(ix + 1, iy, iz);
+                    Ex[id] = comp(V[m], V[id], V[p], solid, isBound[m], isBound[p], dx_m);
+                }
+                // Y
+                if (iy == 0 || iy == ny - 1) {
+                    Ey[id] = 0.0;
+                } else {
+                    size_t m = idx(ix, iy - 1, iz), p = idx(ix, iy + 1, iz);
+                    Ey[id] = comp(V[m], V[id], V[p], solid, isBound[m], isBound[p], dy_m);
+                }
+                // Z: one-sided at z=0 (Dirichlet plasma face) and at a
+                // Dirichlet z=Lz face; zero at a Neumann z=Lz face.
+                if (iz == 0) {
+                    Ez[id] = -(V[idx(ix, iy, 1)] - V[id]) / dz_m;
+                } else if (iz == nz - 1) {
+                    Ez[id] = downstreamNeumann ? 0.0
+                           : -(V[id] - V[idx(ix, iy, iz - 1)]) / dz_m;
+                } else {
+                    size_t m = idx(ix, iy, iz - 1), p = idx(ix, iy, iz + 1);
+                    Ez[id] = comp(V[m], V[id], V[p], solid,
+                                  isBound[m] && iz - 1 > 0, isBound[p], dz_m);
+                }
             }
         }
     }
@@ -204,13 +247,33 @@ double Grid3D::interpolate(const std::vector<double>& field,
 }
 
 void Grid3D::accumulateCharge(double px, double py, double pz, double chargeVal) {
-    int ix = std::clamp(static_cast<int>(std::round(px / dx)), 1, nx - 2);
-    int iy = std::clamp(static_cast<int>(std::round(py / dy)), 1, ny - 2);
-    int iz = std::clamp(static_cast<int>(std::round(pz / dz)), 1, nz - 2);
+    double fx = px / dx, fy = py / dy, fz = pz / dz;
+    int ix0 = std::clamp(static_cast<int>(std::floor(fx)), 0, nx - 2);
+    int iy0 = std::clamp(static_cast<int>(std::floor(fy)), 0, ny - 2);
+    int iz0 = std::clamp(static_cast<int>(std::floor(fz)), 0, nz - 2);
+    double wx = std::clamp(fx - ix0, 0.0, 1.0);
+    double wy = std::clamp(fy - iy0, 0.0, 1.0);
+    double wz = std::clamp(fz - iz0, 0.0, 1.0);
 
-    size_t id = idx(ix, iy, iz);
-    #pragma omp atomic
-    rho[id] += chargeVal;
+    for (int c = 0; c < 8; c++) {
+        int ox = c & 1, oy = (c >> 1) & 1, oz = (c >> 2) & 1;
+        double w = (ox ? wx : 1.0 - wx) * (oy ? wy : 1.0 - wy) * (oz ? wz : 1.0 - wz);
+        size_t id = idx(ix0 + ox, iy0 + oy, iz0 + oz);
+        #pragma omp atomic
+        rho[id] += chargeVal * w;
+    }
+}
+
+void Grid3D::finalizeChargeDensity() {
+    #pragma omp parallel for collapse(2)
+    for (int iz = 0; iz < nz; iz++) {
+        for (int iy = 0; iy < ny; iy++) {
+            for (int ix = 0; ix < nx; ix++) {
+                double w = nodeVolumeFraction(ix, iy, iz);
+                if (w < 1.0) rho[idx(ix, iy, iz)] /= w;
+            }
+        }
+    }
 }
 
 bool Grid3D::isInsideBoundary(double px, double py, double pz) const {
