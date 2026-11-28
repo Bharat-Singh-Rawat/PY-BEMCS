@@ -172,6 +172,12 @@ struct SimParams {
     double plumeTe_eV         = 2.0;
     double plumeV_V           = 0.0;
     double plumeDensity       = -1.0;   // [m^-3]; <= 0 = automatic
+    // Floating plume (use with downstreamNeumann, where nothing pins the
+    // plume potential): n_inf and V_inf are set every step by global charge
+    // balance, total Boltzmann electron charge downstream of the last grid
+    // = total ion charge there. The beam is fully compensated, as with a
+    // neutraliser, and the plume potential floats self-consistently.
+    bool   plumeFloating      = false;
 
     // Inject source ions over the whole upstream cross-section (the plasma
     // fills the discharge chamber; ions that hit the screen grid are lost)

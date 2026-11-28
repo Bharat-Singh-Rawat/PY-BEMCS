@@ -2,6 +2,7 @@
 #include "core/Constants.h"
 #include <cmath>
 #include <algorithm>
+#include <functional>
 #include <numeric>
 
 namespace BEMCS {
@@ -183,6 +184,40 @@ void Simulator3D::updatePlumeModel(const SimParams& p) {
     grid_.plumeV  = p.plumeV_V;
 
     if (p.plumeDensity > 0.0) { grid_.plumeDensity = p.plumeDensity; return; }
+
+    if (p.plumeFloating) {
+        // Global charge balance over the plume region (downstream of the
+        // last grid): choose n_inf exp(-V_inf/Te) so the Boltzmann electron
+        // charge there equals the ion charge there. Electrons then gather
+        // where the potential is highest (inside the beam) and the plume
+        // potential floats self-consistently; there is no feedback that
+        // can drive it away.
+        double Ni = 0.0;
+        for (size_t i = 0; i < ions_.count; i++)
+            if (ions_.alive[i] && ions_.z[i] >= z) Ni += ions_.weight[i];
+        const int izP = static_cast<int>(std::ceil(z / grid_.dz));
+        double vmax = -1e300;
+        for (int iz = izP; iz < grid_.nz; iz++)
+            for (int iy = 0; iy < grid_.ny; iy++)
+                for (int ix = 0; ix < grid_.nx; ix++) {
+                    size_t id = grid_.idx(ix, iy, iz);
+                    if (!grid_.isBound[id]) vmax = std::max(vmax, grid_.V[id]);
+                }
+        if (Ni <= 0.0 || vmax < -1e299) { grid_.plumeDensity = 0.0; return; }
+        const double cellVol = (grid_.dx * 1e-3) * (grid_.dy * 1e-3) * (grid_.dz * 1e-3);
+        double S = 0.0;
+        for (int iz = izP; iz < grid_.nz; iz++)
+            for (int iy = 0; iy < grid_.ny; iy++)
+                for (int ix = 0; ix < grid_.nx; ix++) {
+                    size_t id = grid_.idx(ix, iy, iz);
+                    if (grid_.isBound[id]) continue;
+                    S += std::exp((grid_.V[id] - vmax) / p.plumeTe_eV) *
+                         grid_.nodeVolumeFraction(ix, iy, iz) * cellVol;
+                }
+        grid_.plumeV = vmax;
+        grid_.plumeDensity = (S > 0.0) ? Ni / S : 0.0;
+        return;
+    }
 
     // Automatic: mean ion density in the last 10% of the domain, so the
     // far plume is quasi-neutral on average across the cell.

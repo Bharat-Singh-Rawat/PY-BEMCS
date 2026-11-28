@@ -1,11 +1,20 @@
 #include "geometry/STEPImporter.h"
 #include <algorithm>
+#include <cmath>
 #include <cctype>
 
 #ifdef USE_OCCT
 #include <STEPControl_Reader.hxx>
 #include <BRep_Tool.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
+#include <IMeshTools_Parameters.hxx>
+#include <BRepBndLib.hxx>
+#include <BRepAlgoAPI_Common.hxx>
+#include <BRepPrimAPI_MakeBox.hxx>
+#include <BRepBuilderAPI_Transform.hxx>
+#include <gp_Trsf.hxx>
+#include <gp_Ax1.hxx>
+#include <Bnd_Box.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Face.hxx>
@@ -26,8 +35,20 @@ bool STEPImporter::isSupported(const std::string& filePath) {
     return (ext == "step" || ext == "stp");
 }
 
+void STEPImporter::setClipBox(double x0, double x1, double y0, double y1, double z0,
+                              double z1, double rotDeg, double cx, double cy) {
+    clip_ = {x0, x1, y0, y1, z0, z1, rotDeg, cx, cy};
+    useClip_ = true;
+    // Region: bounding square of the rotated box around (cx, cy)
+    double R = 0.0;
+    for (double x : {x0, x1})
+        for (double y : {y0, y1}) R = std::max(R, std::hypot(x - cx, y - cy));
+    if (rotDeg == 0.0) setRegion(x0, x1, y0, y1, z0, z1);
+    else setRegion(cx - R, cx + R, cy - R, cy + R, z0, z1);
+}
+
 bool STEPImporter::import(const std::string& filePath, SurfaceMesh& outMesh,
-                           double meshDeflection) {
+                           double meshDeflection, double angularDeflection) {
     outMesh.clear();
 
 #ifdef USE_OCCT
@@ -48,14 +69,26 @@ bool STEPImporter::import(const std::string& filePath, SurfaceMesh& outMesh,
         return false;
     }
 
-    // ── Tessellate the shape ───────────────────────────────────────────
-    BRepMesh_IncrementalMesh mesher(shape, meshDeflection, Standard_False,
-                                    meshDeflection * 0.5, Standard_True);
-    mesher.Perform();
-
-    if (!mesher.IsDone()) {
-        lastError_ = "Tessellation failed";
-        return false;
+    // ── Tessellate the shape (or only the solids in the region) ────────
+    const double angDefl = angularDeflection > 0.0 ? angularDeflection : meshDeflection * 0.5;
+    auto inRegion = [&](const TopoDS_Shape& sh) {
+        if (!useRegion_) return true;
+        Bnd_Box box;
+        BRepBndLib::Add(sh, box);
+        if (box.IsVoid()) return false;
+        double x0, y0, z0, x1, y1, z1;
+        box.Get(x0, y0, z0, x1, y1, z1);
+        return !(x1 < region_[0] || x0 > region_[1] || y1 < region_[2] || y0 > region_[3] ||
+                 z1 < region_[4] || z0 > region_[5]);
+    };
+    if (!useRegion_) {
+        BRepMesh_IncrementalMesh mesher(shape, meshDeflection, Standard_False,
+                                        angDefl, Standard_True);
+        mesher.Perform();
+        if (!mesher.IsDone()) {
+            lastError_ = "Tessellation failed";
+            return false;
+        }
     }
 
     // ── Extract triangulated faces ─────────────────────────────────────
@@ -123,6 +156,36 @@ bool STEPImporter::import(const std::string& filePath, SurfaceMesh& outMesh,
         for (TopExp_Explorer solidExp(shape, TopAbs_SOLID); solidExp.More();
              solidExp.Next(), bodyIndex++) {
             TopoDS_Shape solid = solidExp.Current();
+            if (!inRegion(solid)) continue;   // bodyIndex still advances
+            if (useClip_) {
+                // Box in the rotated frame, rotated back into the CAD frame.
+                TopoDS_Shape box = BRepPrimAPI_MakeBox(gp_Pnt(clip_[0], clip_[2], clip_[4]),
+                                                       gp_Pnt(clip_[1], clip_[3], clip_[5])).Shape();
+                if (clip_[6] != 0.0) {
+                    gp_Trsf rot;
+                    rot.SetRotation(gp_Ax1(gp_Pnt(clip_[7], clip_[8], 0.0), gp_Dir(0, 0, 1)),
+                                    clip_[6] * M_PI / 180.0);
+                    box = BRepBuilderAPI_Transform(box, rot, Standard_True).Shape();
+                }
+                BRepAlgoAPI_Common common(solid, box);
+                if (!common.IsDone()) continue;
+                solid = common.Shape();
+                if (solid.IsNull()) continue;
+            }
+            if (useRegion_) {
+                // No interior vertices on faces: a perforated grid plate is one
+                // planar face with thousands of holes, and interior refinement
+                // to a fine deflection exhausts memory. The voxeliser only
+                // needs the boundary to be accurate.
+                IMeshTools_Parameters prm;
+                prm.Deflection = meshDeflection;
+                prm.Angle = angDefl;
+                prm.Relative = Standard_False;
+                prm.InParallel = Standard_True;
+                prm.InternalVerticesMode = Standard_False;
+                prm.ControlSurfaceDeflection = Standard_False;
+                BRepMesh_IncrementalMesh m(solid, prm);
+            }
             for (TopExp_Explorer faceExp(solid, TopAbs_FACE); faceExp.More();
                  faceExp.Next()) {
                 extractFace(TopoDS::Face(faceExp.Current()), bodyIndex);

@@ -42,10 +42,35 @@ if(USE_OPENMP)
     target_link_libraries(bemcs_core PUBLIC OpenMP::OpenMP_CXX)
 endif()
 
+# ── OpenCASCADE (STEP import) ────────────────────────────────────────────────
+if(USE_OCCT)
+    find_package(OpenCASCADE REQUIRED)
+endif()
+
+# ── Geometry: CAD import and voxelisation (no Qt/VTK dependency) ─────────────
+add_library(bemcs_geometry STATIC
+    src/geometry/Mesh3D.cpp
+    src/geometry/MeshGenerator.cpp
+    src/geometry/STEPImporter.cpp
+    src/geometry/Voxelizer.cpp
+)
+target_link_libraries(bemcs_geometry PUBLIC bemcs_core)
+set_target_properties(bemcs_geometry PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+if(USE_OCCT)
+    target_compile_definitions(bemcs_geometry PUBLIC USE_OCCT)
+    target_include_directories(bemcs_geometry PUBLIC ${OpenCASCADE_INCLUDE_DIR})
+    target_link_libraries(bemcs_geometry PUBLIC
+        TKernel TKMath TKBRep TKTopAlgo TKGeomBase
+        TKXDESTEP TKSTEP TKSTEPBase TKSTEPAttr TKSTEP209 TKXSBase
+        TKG3d TKG2d TKShHealing
+        TKMesh TKGeomAlgo TKBO TKPrim TKBool
+    )
+endif()
+
 if(BUILD_TESTS)
     enable_testing()
     add_executable(bemcs_tests tests/test_physics.cpp)
-    target_link_libraries(bemcs_tests PRIVATE bemcs_core)
+    target_link_libraries(bemcs_tests PRIVATE bemcs_core bemcs_geometry)
     set_target_properties(bemcs_tests PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
     add_test(NAME physics COMMAND bemcs_tests)
 
@@ -53,6 +78,11 @@ if(BUILD_TESTS)
     add_executable(perveance_sweep benchmarks/perveance_sweep.cpp)
     target_link_libraries(perveance_sweep PRIVATE bemcs_core)
     set_target_properties(perveance_sweep PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+
+    # CAD import example: beam extraction through a section of a STEP grid set
+    add_executable(cad_beam_extraction examples/cad_beam_extraction.cpp)
+    target_link_libraries(cad_beam_extraction PRIVATE bemcs_geometry)
+    set_target_properties(cad_beam_extraction PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
 endif()
 
 if(NOT BUILD_GUI)
@@ -79,18 +109,11 @@ if(USE_VTK)
     add_definitions(-DUSE_VTK)
 endif()
 
-# ── OpenCASCADE ──────────────────────────────────────────────────────────────
 if(USE_OCCT)
-    find_package(OpenCASCADE REQUIRED)
     add_definitions(-DUSE_OCCT)
 endif()
 
 # ── Source files ─────────────────────────────────────────────────────────────
-set(GEOMETRY_SOURCES
-    src/geometry/Mesh3D.cpp
-    src/geometry/MeshGenerator.cpp
-    src/geometry/STEPImporter.cpp
-)
 
 set(GUI_SOURCES
     src/gui/MainWindow.cpp
@@ -104,7 +127,6 @@ set(GUI_SOURCES
 
 add_executable(${PROJECT_NAME}
     src/main.cpp
-    ${GEOMETRY_SOURCES}
     ${GUI_SOURCES}
 )
 
@@ -115,6 +137,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
 # ── Link libraries ──────────────────────────────────────────────────────────
 target_link_libraries(${PROJECT_NAME} PRIVATE
     bemcs_core
+    bemcs_geometry
     Eigen3::Eigen
     Qt6::Widgets
     Qt6::OpenGLWidgets
