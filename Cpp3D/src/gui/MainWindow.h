@@ -29,6 +29,10 @@ public:
     explicit MainWindow(QWidget* parent = nullptr);
     ~MainWindow() = default;
 
+    // Build the default domain, run `steps` steps and save a screenshot of
+    // the window (used for documentation: PYBEMCS3D --screenshot file.png).
+    void runDemoAndScreenshot(const QString& path, int steps);
+
 private slots:
     void onBuildDomain();
     void onStartStop(bool running);

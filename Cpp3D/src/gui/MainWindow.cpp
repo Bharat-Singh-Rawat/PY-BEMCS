@@ -8,6 +8,9 @@
 #include <QMessageBox>
 #include <QFileDialog>
 #include <QApplication>
+#include <QTimer>
+#include <QPainter>
+#include <QOpenGLWidget>
 #include <QAction>
 #include <QTime>
 #include <fstream>
@@ -178,9 +181,7 @@ void MainWindow::setupLogWindow() {
     logWindow_ = new QTextEdit();
     logWindow_->setReadOnly(true);
     logWindow_->setMaximumHeight(180);
-    logWindow_->setStyleSheet(
-        "QTextEdit { background: #1a1a2e; color: #e0e0e0; "
-        "font-family: 'Consolas', 'Courier New', monospace; font-size: 11px; }");
+    logWindow_->setObjectName("log");   // styled by Theme
 
     logDock_->setWidget(logWindow_);
     addDockWidget(Qt::BottomDockWidgetArea, logDock_);
@@ -259,14 +260,14 @@ void MainWindow::onBuildDomain() {
         simulator_.buildDomain(currentParams_);
     }
 
-    view3D_->updateFromSimulator(simulator_, currentParams_);
-    view3D_->resetCamera();
-
-    // Update contour views
-    sputterView_->updateFromSimulator(simulator_, currentParams_);
-    sputterView_->resetCamera();
-    thermalView_->updateFromSimulator(simulator_, currentParams_);
-    thermalView_->resetCamera();
+    // New geometry: rebuild the electrode surfaces and frame the domain
+    for (auto* v : {view3D_, sputterView_, thermalView_}) {
+        v->markGeometryDirty();
+        v->updateFromSimulator(simulator_, currentParams_);
+    }
+    view3D_->setViewIso();
+    sputterView_->setViewXZ();
+    thermalView_->setViewXZ();
 
     // Reset erosion map (no erosion has occurred yet after a fresh build)
     erosionMap_->clear();
@@ -383,6 +384,7 @@ void MainWindow::onReset() {
     simTimer_->stop();
     simulator_.reset();
     importedGeometry_.clear();
+    view3D_->markGeometryDirty();
     view3D_->updateFromSimulator(simulator_, currentParams_);
     controlPanel_->updateDiagnostics(0, 0, 0, 0, 0, 0, {});
     statusBar()->showMessage("Simulation reset.");
@@ -576,6 +578,40 @@ void MainWindow::captureErosionGifFrame() {
     }
 
     erosionGifWriter_.addFrame(img.constBits());
+}
+
+void MainWindow::runDemoAndScreenshot(const QString& path, int steps) {
+    onBuildDomain();
+    currentParams_ = controlPanel_->getParams();
+    for (int i = 0; i < steps; i++) simulator_.step(currentParams_);
+    for (auto* v : {view3D_, sputterView_, thermalView_})
+        v->updateFromSimulator(simulator_, currentParams_);
+    controlPanel_->updateDiagnostics(simulator_.getIteration(), simulator_.getIonCount(),
+                                     simulator_.getElectronCount(),
+                                     simulator_.getBeamDivergence(currentParams_),
+                                     simulator_.getSaddlePointPotential(currentParams_),
+                                     simulator_.getMeanIonEnergy(),
+                                     simulator_.getGrid().gridTemps);
+    // Let the camera animation finish, then grab the whole window
+    QTimer::singleShot(1200, this, [this, path]() {
+#ifdef USE_VTK
+        // QOpenGLWidget content: grab the framebuffer and paint it over the
+        // window grab so the 3D view is included.
+        QPixmap win = grab();
+        QPainter p(&win);
+        for (auto* v : {static_cast<QOpenGLWidget*>(view3D_), static_cast<QOpenGLWidget*>(sputterView_)}) {
+            if (!v->isVisible()) continue;
+            QImage fb = v->grabFramebuffer();
+            QPoint at = v->mapTo(this, QPoint(0, 0));
+            p.drawImage(QRect(at, v->size()), fb);
+        }
+        p.end();
+        win.save(path);
+#else
+        grab().save(path);
+#endif
+        QApplication::quit();
+    });
 }
 
 } // namespace BEMCS

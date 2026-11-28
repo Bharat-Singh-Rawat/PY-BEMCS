@@ -69,7 +69,8 @@ find_package(Qt6 REQUIRED COMPONENTS Widgets OpenGLWidgets)
 if(USE_VTK)
     find_package(VTK REQUIRED COMPONENTS
         CommonCore CommonDataModel CommonMath
-        FiltersSources FiltersGeneral FiltersGeometry
+        FiltersCore FiltersSources FiltersGeneral FiltersGeometry
+        ImagingGeneral
         RenderingCore RenderingOpenGL2 RenderingAnnotation
         InteractionStyle InteractionWidgets
         GUISupportQt
@@ -98,6 +99,7 @@ set(GUI_SOURCES
     src/gui/MeshingDialog.cpp
     src/gui/GeometryImportDialog.cpp
     src/gui/ErosionMapWidget.cpp
+    src/gui/Theme.cpp
 )
 
 add_executable(${PROJECT_NAME}

@@ -112,8 +112,7 @@ GeometryImportDialog::GeometryImportDialog(QWidget* parent)
 
     // ── Import button & status ─────────────────────────────────────────
     btnImport_ = new QPushButton("Import && Preview");
-    btnImport_->setStyleSheet("QPushButton { background-color: #2196F3; color: white; "
-                               "font-weight: bold; padding: 8px; }");
+    btnImport_->setObjectName("primary");
     connect(btnImport_, &QPushButton::clicked, this, &GeometryImportDialog::doImport);
     mainLay->addWidget(btnImport_);
 
@@ -203,13 +202,13 @@ GeometryImportDialog::GeometryImportDialog(QWidget* parent)
     auto faceBtnRow = new QHBoxLayout();
     btnAssignVoltage_ = new QPushButton("Set Voltage");
     btnAssignVoltage_->setEnabled(false);
-    btnAssignVoltage_->setStyleSheet("QPushButton { background-color: #FF9800; color: white; padding: 5px; }");
+    
     connect(btnAssignVoltage_, &QPushButton::clicked, this, &GeometryImportDialog::onAssignVoltage);
     faceBtnRow->addWidget(btnAssignVoltage_);
 
     btnSetSource_ = new QPushButton("Set as Particle Source");
     btnSetSource_->setEnabled(false);
-    btnSetSource_->setStyleSheet("QPushButton { background-color: #9C27B0; color: white; padding: 5px; }");
+    
     connect(btnSetSource_, &QPushButton::clicked, this, &GeometryImportDialog::onSetSource);
     faceBtnRow->addWidget(btnSetSource_);
 
@@ -224,8 +223,7 @@ GeometryImportDialog::GeometryImportDialog(QWidget* parent)
     // ── Dialog buttons ─────────────────────────────────────────────────
     btnApply_ = new QPushButton("Apply to Simulation");
     btnApply_->setEnabled(false);
-    btnApply_->setStyleSheet("QPushButton { background-color: #4CAF50; color: white; "
-                              "font-weight: bold; padding: 8px; }");
+    btnApply_->setObjectName("primary");
     connect(btnApply_, &QPushButton::clicked, this, &QDialog::accept);
 
     auto btnCancel = new QPushButton("Cancel");

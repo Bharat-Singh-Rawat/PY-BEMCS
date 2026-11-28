@@ -59,18 +59,23 @@ Rendered from the corrected 3D physics core (symmetry side walls, converged Pois
 - **Meshing Controls** — Adjustable cell size, auto-sizing, refinement, and domain padding
 
 ### Visualization & GUI
+
+<p align="center"><img src="docs/media/gui_macos_style.png" alt="PYBEMCS-3D GUI" width="900"></p>
+
 - **VTK 3D Rendering** — Interactive 3D view with rotation, zoom, and pan
-- **Solid Surface Rendering** — Grid geometry rendered as solid surfaces with transparent domain box
-- **Cut Plane Visualization** — Half-section clipping along X, Y, or Z axes via VTK clipping planes
-- **Particle Visualization** — Color-coded by species (ions=blue, CEX=red, electrons=green)
-- **Field Slicing** — Potential and temperature fields on configurable XY/XZ/YZ slice planes
+- **Smooth Electrode Surfaces** — Electrodes are drawn as a smoothed iso-surface of the voxel geometry, lit like brushed metal (three-point light kit), and tinted by sputter damage. The surface is rebuilt only when the geometry changes.
+- **Cut Plane Visualization** — Half-section along X, Y or Z, shown as a closed, capped cut face
+- **Particle Visualization** — Soft round splats sized in world units, in Apple system colours (ions blue, CEX ions pink, electrons green)
+- **Field Slicing** — Potential and temperature on XY/XZ/YZ slices, with a perceptually uniform (viridis) colour map, contour lines and a colour range that eases instead of flickering
+- **Smooth Rendering** — 8× multisampling + FXAA, depth peeling for correct transparency, orientation axes, animated (eased) camera transitions between the Front / Side / 3D presets
 - **Real-Time Diagnostics** — Beam divergence, saddle point potential, mean energy, grid temperatures
 - **Process Log Window** — Docked bottom panel with timestamped simulation messages
 - **Sputtering & Thermal Maps** — Dedicated dock windows for sputtering damage and thermal contour visualization
 - **Erosion Map (Accel Grid, Downstream)** — Live 2D heat-map of cumulative groove depth across the full (x, y) downstream face of the accel grid with a colorbar in μm; every column contributes, so the display is statistically much smoother than a 1D slice and doesn't need ions to land on a centre-line
 - **Animated GIF Export** — Record simulation frames and export as animated GIF (File > Record GIF / Save GIF)
-- **Dimensional Scaling** — 1x/10x/100x self-similar PIC scaling: divides domain, cell size, grid optics, neutralizer positions, voltages and timestep by the factor; multiplies plasma and neutral densities by the factor squared. E-field on particles is preserved and the Debye length shrinks with the geometry.
-- **Dark Theme UI** — Modern Qt6 interface with scrollable control panel
+- **Dimensional Scaling** — 1x/10x/100x self-similar PIC scaling (lengths, voltages and temperatures / s; densities × s; dt / √s)
+- **macOS-style UI** — Light theme with white rounded cards, system-blue accent, Inter font, segmented view control, Start/Pause button, thin scroll bars (`src/gui/Theme.*`)
+- **Screenshot mode** — `PYBEMCS3D --screenshot out.png [steps]` builds the default domain, runs, saves a window capture and exits
 - **Data Export** — CSV export of all particle positions, velocities, and energies
 
 ### Performance
