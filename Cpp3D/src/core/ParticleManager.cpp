@@ -39,6 +39,8 @@ void ParticleManager::injectIons(ParticleArray& ions, const Grid3D& grid,
     double rMax_m = rMax * 1e-3;
     double injectionArea = PI * rMax_m * rMax_m;
 
+    if (params.injectFullCrossSection)
+        injectionArea = (grid.Lx * 1e-3) * (grid.Ly * 1e-3);
     double I_ion = Q_E * 0.61 * params.plasmaDensity * v_bohm * injectionArea;
     double chargePerMacro = Q_E * params.macroWeight;
     double numInjectFloat = (I_ion * params.dt) / chargePerMacro;
@@ -53,11 +55,17 @@ void ParticleManager::injectIons(ParticleArray& ions, const Grid3D& grid,
     double cy = grid.Ly / 2.0;
 
     for (int i = 0; i < numInject; i++) {
-        // Uniform random position within circular aperture in X-Y plane
-        double r = rMax * std::sqrt(uniform_(rng_));
-        double theta = 2.0 * PI * uniform_(rng_);
-        double px = cx + r * std::cos(theta);
-        double py = cy + r * std::sin(theta);
+        double px, py;
+        if (params.injectFullCrossSection) {
+            px = grid.Lx * uniform_(rng_);
+            py = grid.Ly * uniform_(rng_);
+        } else {
+            // Uniform random position within circular aperture in X-Y plane
+            double r = rMax * std::sqrt(uniform_(rng_));
+            double theta = 2.0 * PI * uniform_(rng_);
+            px = cx + r * std::cos(theta);
+            py = cy + r * std::sin(theta);
+        }
         // Place 2 cells in from z=0 so the particle is clearly inside the
         // domain and upstream of the first grid regardless of scaling.
         double pz = 2.0 * grid.dz;

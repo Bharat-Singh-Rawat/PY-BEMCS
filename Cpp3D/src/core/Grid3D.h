@@ -24,6 +24,13 @@ public:
     // x/y faces are always symmetry (Neumann) planes.
     bool   downstreamNeumann = false;
     double downstreamV = 0.0;
+
+    // Plume electron model (see SimParams::plumeElectrons). Set by the
+    // simulator each step; plumeDensity <= 0 disables it.
+    double plumeZStart_mm = 1e30;
+    double plumeDensity   = 0.0;   // [m^-3]
+    double plumeTe        = 2.0;   // [eV]
+    double plumeV         = 0.0;   // [V]
     size_t totalCells = 0;
 
     // Scalar fields

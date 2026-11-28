@@ -202,13 +202,27 @@ void PoissonSolver3D::solveWithBoltzmann(Grid3D& grid, const SimParams& params,
         //   -lap V = rho_i/eps0 - kE*e(Vk) - kE*e(Vk)/Te * (V - Vk)
         //   => (-lap + c) V = rho_i/eps0 - kE*e(Vk) + c*Vk,  c = kE*e(Vk)/Te
         // (c = 0 where V >= Vp, where the density is capped at n0).
+        // Plume electrons downstream of the last grid (same Newton form,
+        // exponent capped at 20 so a large unneutralised hump cannot
+        // overflow; above the cap the density is held constant).
+        const double kP = Q_E * grid.plumeDensity / EPS_0;
+        const double TeP = grid.plumeTe, VP = grid.plumeV;
+        const int izPlume = static_cast<int>(std::ceil(grid.plumeZStart_mm / grid.dz));
+        const int nxy = grid.nx * grid.ny;
         #pragma omp parallel for schedule(static)
         for (int i = 0; i < n; i++) {
             const double V = grid.V[i];
             const double e = std::exp((std::min(V, vPlasma) - vPlasma) / Te);
-            const double c = (V < vPlasma) ? kE * e / Te : 0.0;
+            double c = (V < vPlasma) ? kE * e / Te : 0.0;
+            double s = grid.rho[i] / EPS_0 - kE * e;
+            if (kP > 0.0 && i / nxy >= izPlume) {
+                const double x = (V - VP) / TeP;
+                const double ep = std::exp(std::min(x, 20.0));
+                s -= kP * ep;
+                if (x < 20.0) c += kP * ep / TeP;
+            }
             c_[i]   = c;
-            src_[i] = grid.rho[i] / EPS_0 - kE * e + c * V;
+            src_[i] = s + c * V;
             Vprev[i] = V;
         }
         buildRHS(grid, src_, b_);   // c_ is ignored on Dirichlet rows

@@ -292,6 +292,27 @@ int main() {
         check(sim.getIonCount() > 0, "ions injected and alive", sim.getIonCount(), 1);
     });
 
+    // 13. Building the domain from electrode masks (the CAD-import path)
+    //     must reproduce the built-in geometry exactly.
+    run("Domain from electrode masks matches built-in geometry", [] {
+        SimParams p;
+        p.Lx = p.Ly = 2.0; p.Lz = 6.0; p.dx = p.dy = p.dz = 0.1;
+        p.plasmaDensity = 1e16; p.rngSeed = 3;
+        GridOptic s; s.voltage_V = 1000; s.thickness_mm = 0.5; s.gap_mm = 1.0; s.hole_radius_mm = 0.8;
+        GridOptic a; a.voltage_V = -200; a.thickness_mm = 1.0; a.gap_mm = 1.0; a.hole_radius_mm = 0.5;
+        p.grids = {s, a};
+        Simulator3D ref; ref.buildDomain(p);
+        Simulator3D cad; cad.buildDomainFromMasks(p, ref.getGrid().gridMasks, {1000.0, -200.0});
+        const Grid3D& g1 = ref.getGrid(); const Grid3D& g2 = cad.getGrid();
+        double maxDV = 0.0; size_t maskDiff = 0;
+        for (size_t i = 0; i < g1.totalCells; i++) {
+            maxDV = std::max(maxDV, std::abs(g1.V[i] - g2.V[i]));
+            maskDiff += (g1.isBound[i] != g2.isBound[i]) || (g1.V_fixed[i] != g2.V_fixed[i]);
+        }
+        check(maskDiff == 0, "identical boundary masks and voltages", maskDiff, 0);
+        near(maxDV, 0.0, 1e-9, "max |V_masks - V_builtin| [V]");
+    });
+
     std::printf("\n%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

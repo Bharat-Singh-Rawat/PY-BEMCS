@@ -12,14 +12,58 @@ Simulator3D::Simulator3D() {
 }
 
 void Simulator3D::buildDomain(const SimParams& params) {
+    grid_.buildDomain(params);
+    finishBuild(params);
+}
+
+void Simulator3D::buildDomainFromMasks(const SimParams& params,
+                                       const std::vector<std::vector<uint8_t>>& masks,
+                                       const std::vector<double>& voltages) {
+    grid_.initialize(params);
+    for (size_t k = 0; k < masks.size(); k++) {
+        std::vector<uint8_t> m(grid_.totalCells, 0);
+        const size_t n = std::min(masks[k].size(), grid_.totalCells);
+        for (size_t i = 0; i < n; i++) {
+            if (!masks[k][i]) continue;
+            m[i] = 1;
+            grid_.isBound[i] = 1;
+            grid_.V_fixed[i] = voltages[k];
+        }
+        grid_.gridMasks.push_back(std::move(m));
+        grid_.gridTemps.push_back(300.0);
+    }
+    grid_.originalGridMasks = grid_.gridMasks;
+
+    // Upstream plasma face and downstream plane, as in Grid3D::buildDomain
+    const double vPlasma = params.grids.empty() ? 1000.0 + params.plasmaOffset_V
+                         : params.grids[0].voltage_V + params.plasmaOffset_V;
+    for (int iy = 0; iy < grid_.ny; iy++)
+        for (int ix = 0; ix < grid_.nx; ix++) {
+            size_t id = grid_.idx(ix, iy, 0);
+            grid_.isBound[id] = 1;
+            grid_.V_fixed[id] = vPlasma;
+            size_t top = grid_.idx(ix, iy, grid_.nz - 1);
+            if (!grid_.downstreamNeumann && !grid_.isBound[top]) grid_.V_fixed[top] = grid_.downstreamV;
+        }
+    grid_.rebuildInteriorMask();
+    finishBuild(params);
+}
+
+void Simulator3D::finishBuild(const SimParams& params) {
     dt_ = params.dt;
     iteration_ = 0;
 
-    // Compute macro weight to ensure ~50 macro-ions injected per timestep
-    double rAperture = params.grids.empty() ? 1.0 : params.grids[0].hole_radius_mm;
-    double apertureArea = PI * (rAperture * 1e-3) * (rAperture * 1e-3);
+    // Macro weight: ~500 macro-ions injected per step from the Bohm flux
+    // over the injection area.
+    double area;
+    if (params.injectFullCrossSection) {
+        area = (grid_.Lx * 1e-3) * (grid_.Ly * 1e-3);
+    } else {
+        double r = params.grids.empty() ? 1.0 : params.grids[0].hole_radius_mm;
+        area = PI * (r * 1e-3) * (r * 1e-3);
+    }
     double v_bohm = std::sqrt(Q_E * params.electronTemp_eV / M_XE);
-    double I_ion = Q_E * 0.61 * params.plasmaDensity * v_bohm * apertureArea;
+    double I_ion = Q_E * 0.61 * params.plasmaDensity * v_bohm * area;
     double targetIonsPerStep = 500.0;
     double autoWeight = (I_ion * params.dt) / (Q_E * targetIonsPerStep);
 
@@ -27,7 +71,6 @@ void Simulator3D::buildDomain(const SimParams& params) {
     p.macroWeight = std::max(autoWeight, 1.0);
     macroWeight_ = p.macroWeight;  // persist so every step uses the right weight
 
-    grid_.buildDomain(p);
     ions_.clear();
     electrons_.clear();
     particleMgr_.seed(params.rngSeed);
@@ -75,6 +118,8 @@ bool Simulator3D::step(const SimParams& params) {
     particleMgr_.accumulateCharge(electrons_, grid_, -1.0, p.macroWeight);
     grid_.finalizeChargeDensity();
 
+    updatePlumeModel(p);
+
     // ── C. Poisson solve (Newton, warm-started from the last step) ──────
     poisson_.solveWithBoltzmann(grid_, p, 5, 1000);
 
@@ -89,6 +134,13 @@ bool Simulator3D::step(const SimParams& params) {
     // ── E. Hit detection & removal ─────────────────────────────────────
     auto ionHits = particleMgr_.removeDeadParticles(ions_, grid_, M_XE, dt_, true);
     particleMgr_.removeDeadParticles(electrons_, grid_, M_ELECTRON, dt_, false);
+
+    electrodeCurrent_.assign(grid_.gridMasks.size(), 0.0);
+    for (size_t h = 0; h < ionHits.hitIndices.size(); h++) {
+        const size_t id = grid_.idx(ionHits.hitIx[h], ionHits.hitIy[h], ionHits.hitIz[h]);
+        for (size_t k = 0; k < grid_.originalGridMasks.size(); k++)
+            if (grid_.originalGridMasks[k][id]) { electrodeCurrent_[k] += Q_E * p.macroWeight / dt_; break; }
+    }
 
     // ── F. Thermal effects ─────────────────────────────────────────────
     if (p.simMode == SimParams::Both || p.simMode == SimParams::Thermal) {
@@ -114,6 +166,32 @@ bool Simulator3D::step(const SimParams& params) {
     collisions_.processCEX(ions_, grid_, p);
 
     return remeshed;
+}
+
+void Simulator3D::updatePlumeModel(const SimParams& p) {
+    grid_.plumeDensity = 0.0;
+    if (!p.plumeElectrons || p.grids.empty()) return;
+
+    // Exit face of the last grid
+    double z = p.firstGridZ_mm;
+    for (size_t i = 0; i < p.grids.size(); i++) {
+        z += p.grids[i].thickness_mm;
+        if (i + 1 < p.grids.size()) z += p.grids[i].gap_mm;
+    }
+    grid_.plumeZStart_mm = z;
+    grid_.plumeTe = p.plumeTe_eV;
+    grid_.plumeV  = p.plumeV_V;
+
+    if (p.plumeDensity > 0.0) { grid_.plumeDensity = p.plumeDensity; return; }
+
+    // Automatic: mean ion density in the last 10% of the domain, so the
+    // far plume is quasi-neutral on average across the cell.
+    const double z0 = 0.9 * grid_.Lz;
+    double w = 0.0;
+    for (size_t i = 0; i < ions_.count; i++)
+        if (ions_.alive[i] && ions_.z[i] >= z0) w += ions_.weight[i];
+    const double vol = (grid_.Lx * 1e-3) * (grid_.Ly * 1e-3) * ((grid_.Lz - z0) * 1e-3);
+    grid_.plumeDensity = (vol > 0.0) ? w / vol : 0.0;
 }
 
 void Simulator3D::reset() {

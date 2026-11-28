@@ -163,6 +163,21 @@ struct SimParams {
     // RNG seed for injection/collisions. 0 = non-deterministic.
     unsigned rngSeed       = 0;
 
+    // Downstream (plume) Boltzmann electrons, n = n_inf exp((V - V_inf)/Te_inf),
+    // applied downstream of the last grid's exit face. They neutralise the
+    // beam the way the plume/neutraliser plasma does in a real thruster.
+    // n_inf <= 0: set automatically every step to the mean beam-ion density
+    // over the last 10% of the domain.
+    bool   plumeElectrons     = true;
+    double plumeTe_eV         = 2.0;
+    double plumeV_V           = 0.0;
+    double plumeDensity       = -1.0;   // [m^-3]; <= 0 = automatic
+
+    // Inject source ions over the whole upstream cross-section (the plasma
+    // fills the discharge chamber; ions that hit the screen grid are lost)
+    // instead of only inside the screen aperture.
+    bool   injectFullCrossSection = false;
+
     // Simulation mode
     enum Mode { Both, Thermal, Erosion };
     Mode simMode = Both;

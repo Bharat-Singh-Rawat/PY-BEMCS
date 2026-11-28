@@ -48,6 +48,11 @@ if(BUILD_TESTS)
     target_link_libraries(bemcs_tests PRIVATE bemcs_core)
     set_target_properties(bemcs_tests PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
     add_test(NAME physics COMMAND bemcs_tests)
+
+    # Divergence-vs-perveance benchmark (not a ctest: takes minutes)
+    add_executable(perveance_sweep benchmarks/perveance_sweep.cpp)
+    target_link_libraries(perveance_sweep PRIVATE bemcs_core)
+    set_target_properties(perveance_sweep PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
 endif()
 
 if(NOT BUILD_GUI)
