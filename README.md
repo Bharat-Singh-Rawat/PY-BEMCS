@@ -14,7 +14,7 @@
   <a href="#-repository-overview">Repository Overview</a> •
   <a href="#-key-features--capabilities">Key Features</a> •
   <a href="#-numerical-controls--physics-validation">Physics Controls</a> •
-  <a href="#-py-bemcs-demos">Demos</a> •
+  <a href="#-py-bemcs-3d-demos">3D Demos</a> •
   <a href="#-installation--setup">Installation</a> •
   <a href="#-usage-workflows">Usage</a> •
   <a href="#-configuration-guide-configjson">Configuration</a> •
@@ -42,7 +42,8 @@ This repository includes a comprehensive multi-tier simulation ecosystem:
 - **MATLAB Beam Extraction Model EOL (`Matlab/TransientDigitalTwin.m`)**
   - MATLAB test model for accelerated life testing, sputter erosion, and structural failure of accelerator grids.
 - **C++ 3D PIC Framework (`Cpp3D/`)**
-  - Full 3D Particle-In-Cell simulation with Qt6 GUI, VTK visualization, and OpenCASCADE STEP CAD import (under active development; see [`Cpp3D/README.md`](Cpp3D/README.md)).
+  - Full 3D Particle-In-Cell simulation of beam extraction, charge exchange, sputter erosion and grid heating, with a macOS-style Qt6/VTK GUI and OpenCASCADE STEP CAD import.
+  - Validated against analytic tests and benchmarked against measured beamlet divergence (Aston 1977). See [`Cpp3D/README.md`](Cpp3D/README.md).
 
 ---
 
@@ -114,19 +115,7 @@ When generating the simulation domain (`build_domain`), the physics engine autom
 
 ---
 
-## 🎬 PY-BEMCS Demos
-
-<p align="center">
-  <i>Space-charge solver: beam formation with ions and electrons, sputter damage, grid temperature, backstreaming and divergence diagnostics.</i>
-</p>
-
-<p align="center">
-  <img src="examples/gifs/SpaceCharge_example.gif" alt="Space-charge solver example" width="720">
-</p>
-
-<p align="center"><sub>More simulation videos (MP4) are in <a href="examples/"><code>examples/</code></a>.</sub></p>
-
-### 🧊 3D PIC Simulation (`Cpp3D/`)
+## 🎬 PY-BEMCS 3D Demos
 
 <p align="center">
   <i>Full 3D beamlet extraction with charge-exchange sputter erosion (screen +1650 V, accel −350 V). Half-section cutaway: electrodes are coloured by sputter damage, and the downstream face of the accel grid wears into the pits-and-grooves pattern as CEX ions (magenta) strike it.</i>
@@ -149,7 +138,27 @@ When generating the simulation domain (`build_domain`), the physics engine autom
   </tr>
 </table>
 
-<p align="center"><sub>Full-quality video: <a href="Cpp3D/docs/media/sputter_erosion_3d.mp4"><code>sputter_erosion_3d.mp4</code></a> · details in <a href="Cpp3D/README.md"><code>Cpp3D/README.md</code></a></sub></p>
+<p align="center"><sub>Full-quality video: <a href="Cpp3D/docs/media/sputter_erosion_3d.mp4"><code>sputter_erosion_3d.mp4</code></a></sub></p>
+
+### 📈 Validated Against Measurements
+
+<p align="center">
+  <img src="Cpp3D/benchmarks/results/divergence_vs_perveance.png" alt="Divergence vs perveance benchmark" width="640">
+</p>
+
+<p align="center">
+  <i>Beamlet divergence vs normalized perveance, compared with the two-grid xenon measurements of Aston (1977, NASA CR-135317). The 3D code matches the low-perveance divergence within the ±1° measurement accuracy, the optimum perveance and the perveance limit with the onset of direct impingement. See <a href="Cpp3D/benchmarks/README.md"><code>Cpp3D/benchmarks/README.md</code></a>.</i>
+</p>
+
+### 🖥️ Interactive 3D GUI
+
+<p align="center">
+  <img src="Cpp3D/docs/media/gui_macos_style.png" alt="PY-BEMCS 3D GUI" width="860">
+</p>
+
+<p align="center">
+  <i>Qt6 + VTK desktop app: smooth lit electrodes, particle splats, field slices with contours, animated camera presets, live erosion and thermal maps. Build instructions in <a href="Cpp3D/README.md"><code>Cpp3D/README.md</code></a>.</i>
+</p>
 
 ---
 

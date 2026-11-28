@@ -1,7 +1,7 @@
 
 # BEMCS-3D (Under development)
 
-<img width="1280" height="720" alt="3D" src="https://github.com/user-attachments/assets/3768c522-2b8a-4171-b665-2929015710a0" />
+<p align="center"><img src="docs/media/gui_macos_style.png" alt="PYBEMCS-3D GUI" width="900"></p>
 
 **3D Particle-In-Cell Beam Extraction & Monte Carlo Simulation**
 
@@ -33,9 +33,6 @@ Rendered from the corrected 3D physics core (symmetry side walls, converged Pois
 </table>
 
 ---
-**An example showing the erosion of the ion optics (accelerated damage threshold)**
-
-<img width="800" height="720" alt="3D" src="https://github.com/user-attachments/assets/9db221b9-0526-48c4-b872-24163dbfb0f1" />
 
 ## Features
 
@@ -59,9 +56,6 @@ Rendered from the corrected 3D physics core (symmetry side walls, converged Pois
 - **Meshing Controls** — Adjustable cell size, auto-sizing, refinement, and domain padding
 
 ### Visualization & GUI
-
-<p align="center"><img src="docs/media/gui_macos_style.png" alt="PYBEMCS-3D GUI" width="900"></p>
-
 - **VTK 3D Rendering** — Interactive 3D view with rotation, zoom, and pan
 - **Smooth Electrode Surfaces** — Electrodes are drawn as a smoothed iso-surface of the voxel geometry, lit like brushed metal (three-point light kit), and tinted by sputter damage. The surface is rebuilt only when the geometry changes.
 - **Cut Plane Visualization** — Half-section along X, Y or Z, shown as a closed, capped cut face
