@@ -140,6 +140,26 @@ When generating the simulation domain (`build_domain`), the physics engine autom
 
 <p align="center"><sub>Full-quality video: <a href="Cpp3D/docs/media/sputter_erosion_3d.mp4"><code>sputter_erosion_3d.mp4</code></a></sub></p>
 
+### 🏗️ Real Thruster Geometry from CAD: ORIS Ion Source
+
+<p align="center">
+  <img src="Cpp3D/docs/media/oris_beam_extraction.gif" alt="ORIS beam extraction from imported CAD" width="720">
+</p>
+
+<p align="center">
+  <i>The ORIS ion source grid set imported straight from its STEP assembly (2,161 apertures, 3.0 mm hexagonal pitch). An 8-aperture section is cut on the lattice mirror planes, voxelized and simulated: beamlets focus through the screen holes and cross over in the accel apertures (screen +1650 V, accel −350 V). See the <a href="Cpp3D/README.md#cad-import-example-oris-ion-source-command-line">CAD import example</a>.</i>
+</p>
+
+### ⚡ Space-Charge Neutralization
+
+<p align="center">
+  <img src="Cpp3D/docs/media/neutralization_comparison.gif" alt="Beam with and without space-charge neutralization" width="760">
+</p>
+
+<p align="center">
+  <i>Same beamlet without (top) and with (bottom) neutralizing plume electrons. Uncompensated, the beam charges the drift region by about 200 V and blows up (divergence 17.8°). With electrons the potential stays flat and the beam stays narrow (14.7°, 22% smaller radius).</i>
+</p>
+
 ### 📈 Validated Against Measurements
 
 <p align="center">

@@ -10,6 +10,7 @@
 #include "core/SputteringModel.h"
 #include "core/ThermalSolver3D.h"
 #include "core/Simulator3D.h"
+#include "geometry/Voxelizer.h"
 
 #include <cmath>
 #include <cstdio>
@@ -311,6 +312,93 @@ int main() {
         }
         check(maskDiff == 0, "identical boundary masks and voltages", maskDiff, 0);
         near(maxDV, 0.0, 1e-9, "max |V_masks - V_builtin| [V]");
+    });
+
+    // 14. Scanline voxeliser: a closed axis-aligned box whose faces sit
+    //     exactly on grid nodes (the edge/vertex-hit case that produced
+    //     streaks before) and a sphere (volume within discretisation error).
+    run("Voxeliser: grid-aligned box and sphere", [] {
+        SurfaceMesh box;
+        const double x0 = 1.0, x1 = 3.0, y0 = 1.0, y1 = 2.0, z0 = 0.5, z1 = 2.5;
+        Vec3 c[8] = {{x0,y0,z0},{x1,y0,z0},{x1,y1,z0},{x0,y1,z0},{x0,y0,z1},{x1,y0,z1},{x1,y1,z1},{x0,y1,z1}};
+        for (auto& v : c) box.vertices.push_back(v);
+        int q[6][4] = {{0,3,2,1},{4,5,6,7},{0,1,5,4},{2,3,7,6},{1,2,6,5},{0,4,7,3}};
+        for (auto& f : q) {
+            Triangle t1; t1.vertices = {f[0], f[1], f[2]}; t1.bodyId = 0;
+            Triangle t2; t2.vertices = {f[0], f[2], f[3]}; t2.bodyId = 0;
+            box.triangles.push_back(t1); box.triangles.push_back(t2);
+        }
+        VoxelGridSpec g; g.nx = 41; g.ny = 31; g.nz = 31; g.dx = g.dy = g.dz = 0.1;
+        auto m = voxelizeBodies(box, g, 1);
+        size_t n = 0, wrong = 0;
+        for (int iz = 0; iz < g.nz; iz++)
+            for (int iy = 0; iy < g.ny; iy++)
+                for (int ix = 0; ix < g.nx; ix++) {
+                    double x = ix * 0.1, y = iy * 0.1, z = iz * 0.1;
+                    bool in = x > x0 + 1e-6 && x < x1 - 1e-6 && y > y0 + 1e-6 && y < y1 - 1e-6 &&
+                              z > z0 + 1e-6 && z < z1 - 1e-6;
+                    bool on = std::abs(x - x0) < 1e-6 || std::abs(x - x1) < 1e-6 || std::abs(y - y0) < 1e-6 ||
+                              std::abs(y - y1) < 1e-6 || std::abs(z - z0) < 1e-6 || std::abs(z - z1) < 1e-6;
+                    bool v = m[0][static_cast<size_t>(iz) * g.ny * g.nx + iy * g.nx + ix];
+                    n += v;
+                    if (!on && v != in) wrong++;   // nodes exactly on a face may go either way
+                }
+        check(wrong == 0, "box: every node off the surface classified correctly", wrong, 0);
+
+        // UV sphere, radius 1 mm, centred at (2,2,2)
+        SurfaceMesh sph;
+        const int NT = 48, NP = 96; const double R = 1.0;
+        sph.vertices.push_back(Vec3(2, 2, 2 + R));
+        for (int i = 1; i < NT; i++)
+            for (int j = 0; j < NP; j++) {
+                double th = PI * i / NT, ph = 2 * PI * j / NP;
+                sph.vertices.push_back(Vec3(2 + R * std::sin(th) * std::cos(ph), 2 + R * std::sin(th) * std::sin(ph), 2 + R * std::cos(th)));
+            }
+        sph.vertices.push_back(Vec3(2, 2, 2 - R));
+        const int S = static_cast<int>(sph.vertices.size()) - 1;
+        auto ring = [&](int i, int j) { return 1 + (i - 1) * NP + (j % NP); };
+        for (int j = 0; j < NP; j++) {
+            Triangle a; a.vertices = {0, ring(1, j), ring(1, j + 1)}; a.bodyId = 0; sph.triangles.push_back(a);
+            Triangle b; b.vertices = {S, ring(NT - 1, j + 1), ring(NT - 1, j)}; b.bodyId = 0; sph.triangles.push_back(b);
+        }
+        for (int i = 1; i < NT - 1; i++)
+            for (int j = 0; j < NP; j++) {
+                Triangle a; a.vertices = {ring(i, j), ring(i + 1, j), ring(i + 1, j + 1)}; a.bodyId = 0;
+                Triangle b; b.vertices = {ring(i, j), ring(i + 1, j + 1), ring(i, j + 1)}; b.bodyId = 0;
+                sph.triangles.push_back(a); sph.triangles.push_back(b);
+            }
+        VoxelGridSpec gs; gs.nx = gs.ny = gs.nz = 81; gs.dx = gs.dy = gs.dz = 0.05;
+        auto ms = voxelizeBodies(sph, gs, 1);
+        size_t ns = 0;
+        for (auto v : ms[0]) ns += v;
+        const double vol = ns * std::pow(0.05, 3), exact = 4.0 / 3.0 * PI;
+        near(vol / exact, 1.0, 0.02, "sphere volume / exact");
+    });
+
+    // 15. Floating plume (charge balance) on an isolated beamlet with a
+    //     Neumann downstream face: the plume potential must stay between
+    //     the accel grid and the source plasma instead of running away.
+    run("Floating plume keeps the downstream potential bounded", [] {
+        SimParams p;
+        p.Lx = p.Ly = 4.0; p.Lz = 8.0; p.dx = p.dy = p.dz = 0.1;
+        p.plasmaDensity = 1.5e17; p.neutralDensity = 0; p.rngSeed = 4;
+        p.downstreamNeumann = true; p.plumeFloating = true; p.simMode = SimParams::Erosion;
+        GridOptic s; s.voltage_V = 800; s.thickness_mm = 0.5; s.gap_mm = 1.0; s.hole_radius_mm = 0.8;
+        GridOptic a; a.voltage_V = -200; a.thickness_mm = 0.8; a.gap_mm = 1.0; a.hole_radius_mm = 0.5;
+        p.grids = {s, a};
+        Simulator3D sim; sim.buildDomain(p);
+        for (int k = 0; k < 400; k++) sim.step(p);
+        const Grid3D& g = sim.getGrid();
+        double vmin = 1e9, vmax = -1e9;
+        for (int iz = static_cast<int>(6.0 / g.dz); iz < g.nz; iz++)
+            for (int iy = 0; iy < g.ny; iy++)
+                for (int ix = 0; ix < g.nx; ix++) {
+                    double v = g.V[g.idx(ix, iy, iz)];
+                    vmin = std::min(vmin, v); vmax = std::max(vmax, v);
+                }
+        check(vmin > -200.0 - 20.0, "plume potential not below the accel grid", vmin, -200);
+        check(vmax < 800.0 + 20.0, "plume potential below the source plasma", vmax, 820);
+        check(g.plumeDensity > 0.0, "plume electrons active", g.plumeDensity, 1);
     });
 
     std::printf("\n%d checks, %d failures\n", g_checks, g_failures);

@@ -32,6 +32,13 @@ Rendered from the corrected 3D physics core (symmetry side walls, converged Pois
   </tr>
 </table>
 
+### Space-Charge Neutralization
+
+<p align="center">
+  <img src="docs/media/neutralization_comparison.gif" alt="Beam with and without space-charge neutralization" width="760"><br>
+  <i>Isolated beamlet (8 × 8 × 20 mm domain, open downstream face), screen +800 V, accel −300 V. <b>Top:</b> no neutralizing electrons. The beam's own space charge raises the drift-region potential up to about 207 V above the accel grid, and the beamlet spreads (95% divergence 17.8°, rms radius 1.96 mm at z = 15–19 mm). <b>Bottom:</b> plume electrons (<code>plumeFloating</code>, global charge balance). The potential stays flat within about 12 V and the beam stays narrow (14.7°, 1.53 mm). <a href="docs/media/neutralization_comparison.mp4">MP4</a>.</i>
+</p>
+
 ---
 
 ## Features
@@ -323,6 +330,39 @@ Two controls under **4. 3D DOMAIN** let you trade physical accuracy for faster v
 8. Assign boundary voltages or particle source definitions to selected faces/bodies using the **Set Voltage** and **Set as Particle Source** buttons
 9. Click **Apply to Simulation**, then **BUILD DOMAIN**
 
+### CAD Import Example: ORIS Ion Source (command line)
+
+[`examples/cad_beam_extraction.cpp`](examples/cad_beam_extraction.cpp) runs beam extraction directly on a STEP assembly:
+
+1. Read the STEP file with OpenCASCADE. Only solids near the requested section are selected, and each is cut to the section box with a boolean before meshing. Meshing a whole perforated plate with thousands of holes is slow and memory-hungry; a section with a dozen holes is instant.
+2. Voxelize each solid onto the PIC grid with a scanline voxelizer ([`src/geometry/Voxelizer.*`](src/geometry/Voxelizer.h)).
+3. Order the solids that span the section along the beam axis and assign voltages.
+4. Build the domain with `Simulator3D::buildDomainFromMasks()` and run.
+
+The section box should have its x/y faces on mirror planes of the hole lattice. The side walls are symmetry planes, so the section then stands for the whole periodic array.
+
+<p align="center">
+  <img src="docs/media/oris_beam_extraction.gif" alt="ORIS beam extraction from imported CAD" width="720"><br>
+  <i>ORIS ion source: 8-aperture section cut from the full ORIS STEP assembly (118 parts, 2,161 apertures on a 3.0 mm hexagonal pitch; screen holes 2.0 mm, accel holes 1.2 mm, 1 mm grids, 1 mm gap). Screen +1650 V, accel −350 V; 95% divergence ≈ 18.9°, minimum axis potential ≈ −260 V. Half-section, rendered with <a href="tools/render_frames_vtk.py"><code>tools/render_frames_vtk.py</code></a>. <a href="docs/media/oris_beam_extraction.mp4">MP4</a>.</i>
+</p>
+
+```bash
+# STEP frame: the ORIS grids lie in z = -158.8 .. -155.8 mm and the hole lattice
+# is rotated 15 deg, so rotate it onto the axes and cut a 6.0 x 10.39 mm cell
+# whose walls sit on lattice mirror planes.
+X=41.546; Y=-137.573        # central aperture (STEP frame)
+./build/cad_beam_extraction ORIS_Final_Assembly_1.STEP \
+    $(python3 -c "print($X-3.0, $X+3.0, $Y-5.19615, $Y+5.19615)") \
+    --rotate -15 $X $Y --zrange -160 -154 --volts 1650,-350 \
+    --dx 0.075 --steps 1000 --every 4 --out frames/
+# render: conda env with VTK (see Dependencies)
+python tools/render_frames_vtk.py frames/ png/ --orbit 150
+```
+
+Import plus initial field solve takes about a minute on 16 threads. The STEP file itself is not in the repository.
+
+> The GUI's **Import STEP Geometry…** dialog does not yet pass its per-face voltages to the solver. Use the command-line example for CAD-driven simulations until that is connected.
+
 ### Meshing Options
 
 Click **Meshing Options...** to configure:
@@ -435,6 +475,7 @@ Beamlet divergence vs perveance is compared with the tabulated two-grid xenon da
 ### Plume Electrons and Source Injection
 
 - `plumeElectrons` (default on): a Boltzmann electron fluid downstream of the last grid, n = n∞ exp((V − V∞)/Te∞). By default n∞ is set every step to the mean beam-ion density near the downstream boundary, so the plume is quasi-neutral as it is with a neutralizer.
+- `plumeFloating` (use with `downstreamNeumann`): n∞ and V∞ are set every step by **global charge balance**. The total Boltzmann electron charge downstream of the last grid equals the total ion charge there, so the beam is fully compensated and the plume potential floats self-consistently. This models a neutralizer when nothing else pins the plume potential (an isolated beamlet with an open downstream face). Without it, an unneutralized beam charges the drift region up and spreads.
 - `injectFullCrossSection`: inject source ions over the whole upstream face, rather than only inside the screen aperture. The extracted current is then set by the sheath and the screen grid. The benchmark uses this.
 - `Simulator3D::getElectrodeIonCurrent()`: ion current that struck each electrode in the last step (impingement diagnostic).
 - `Simulator3D::buildDomainFromMasks()`: build a domain from voxelized electrodes with given voltages, for imported CAD geometry.
@@ -464,6 +505,8 @@ ctest --test-dir build-tests --output-on-failure   # or ./build-tests/bemcs_test
 | Thermal | radiated power = deposited power at steady state |
 | Two-grid optics | Poisson–Boltzmann converges; electrodes exactly at their voltage |
 | Domain from masks | identical to the built-in geometry path |
+| Voxelizer | grid-aligned box exact (no edge/vertex streaks); sphere volume within 2% |
+| Floating plume | downstream potential stays between accel grid and source plasma |
 
 ---
 
