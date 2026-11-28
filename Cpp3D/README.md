@@ -9,6 +9,30 @@ There may be many issues related to 3D code that need to be fixed; this section 
 A full 3D C++ extension of the PYBEMCS code for studying beam extraction and sputtering/erosion physics in ion thruster grids. Developed by Dr. Bharat Singh Rawat with Claude code.
 
 ---
+
+## Simulation Demos
+
+Rendered from the corrected 3D physics core (symmetry side walls, converged Poisson–Boltzmann field, CIC deposition, Miller CEX cross-section, physical-unit erosion). Geometry: screen grid +1650 V (1 mm thick, 1.0 mm hole radius), accel grid −350 V (1 mm thick, 0.6 mm hole radius), 1 mm gap, 3 × 3 × 10 mm unit cell, 50 µm cells.
+
+<p align="center">
+  <img src="docs/media/sputter_erosion_3d.gif" alt="3D beam extraction with sputter erosion" width="720"><br>
+  <i>Beamlet extraction with charge-exchange sputter erosion (accelerated, accelFactor = 10¹³, neutral density 5 × 10¹⁹ m⁻³). Half-section cutaway, electrodes coloured by the fraction of each cell sputtered away; eroded cells are removed and the field is re-solved. Ends with an orbit around the eroded accel grid. <a href="docs/media/sputter_erosion_3d.mp4">Full-quality MP4</a>.</i>
+</p>
+
+<table align="center">
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/media/beam_extraction_side.gif" alt="Beamlet extraction, side cut" width="420"><br>
+      <i>Cut through the aperture centre: potential (colour), equipotentials every 100 V, ions coloured by energy, CEX ions in magenta. Neutral density 1 × 10¹⁹ m⁻³.</i>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/media/beam_extraction_3d.gif" alt="Beamlet extraction, 3D view" width="420"><br>
+      <i>3D view of the same run: the beamlet is focused through the screen aperture, crosses over near the accel grid and diverges downstream.</i>
+    </td>
+  </tr>
+</table>
+
+---
 **An example showing the erosion of the ion optics (accelerated damage threshold)**
 
 <img width="800" height="720" alt="3D" src="https://github.com/user-attachments/assets/9db221b9-0526-48c4-b872-24163dbfb0f1" />
