@@ -147,6 +147,43 @@ When generating the simulation domain (`build_domain`), the physics engine autom
   </video>
 </p>
 
+### More Examples
+
+<p align="center">
+  <i>Accel-grid failure from charge-exchange erosion (Vscreen=900V, Vaccel=-200V, 0.5 mm gap). CEX ions open up the accel aperture until the centreline potential rises past the -20 V electron-backstreaming limit and beam divergence jumps.</i>
+</p>
+
+<p align="center">
+  <img src="examples/gifs/CXfail.gif" alt="Accel grid failure from CEX erosion" width="640">
+</p>
+
+---
+
+<p align="center">
+  <i>Stable dual-grid operation (Vscreen=1000V, Vaccel=-350V, 1 mm gap). The accel grid erodes slowly while the backstreaming margin stays near -310 V and divergence holds around 13.5°.</i>
+</p>
+
+<p align="center">
+  <img src="examples/gifs/Vs1000V.gif" alt="Dual-grid extraction at Vscreen=1000V" width="640">
+</p>
+
+---
+
+<table align="center">
+  <tr>
+    <td align="center" width="50%">
+      <img src="examples/gifs/SpaceCharge_example.gif" alt="Space-charge solver example" width="420"><br>
+      <i>Space-charge solver: beam formation with ions and electrons, sputter damage, grid temperature, backstreaming and divergence diagnostics.</i>
+    </td>
+    <td align="center" width="50%">
+      <img src="examples/gifs/SpaceCharge_Solver_withElectron.gif" alt="Space-charge solver with electrons" width="420"><br>
+      <i>Space-charge solver with kinetic electrons over a long run (sped up 4×): accel-grid erosion and heating as the beam evolves.</i>
+    </td>
+  </tr>
+</table>
+
+<p align="center"><sub>Full-quality MP4s are in <a href="examples/"><code>examples/</code></a>.</sub></p>
+
 ---
 
 ## 🛠️ Grid Material Properties
