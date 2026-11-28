@@ -24,6 +24,15 @@ public:
     // Build the simulation domain from parameters
     void buildDomain(const SimParams& params);
 
+    // Build the domain from voxelised electrodes (e.g. imported CAD bodies).
+    // masks[k] (size nx*ny*nz for the grid described by params) marks the
+    // nodes of electrode k, held at voltages[k]. params.grids should still
+    // describe the electrodes' z extents (thickness/gap) and voltages, since
+    // the plasma potential, CEX region and diagnostics use them.
+    void buildDomainFromMasks(const SimParams& params,
+                              const std::vector<std::vector<uint8_t>>& masks,
+                              const std::vector<double>& voltages);
+
     // Execute one simulation timestep. Returns true if mesh was modified.
     bool step(const SimParams& params);
 
@@ -45,6 +54,10 @@ public:
     int getIonCount() const { return static_cast<int>(ions_.count); }
     int getElectronCount() const { return static_cast<int>(electrons_.count); }
     const PoissonSolver3D::Stats& getFieldSolveStats() const { return poisson_.lastStats(); }
+
+    // Ion current [A] that struck each electrode (grid mask) during the
+    // last step: impingement diagnostic.
+    const std::vector<double>& getElectrodeIonCurrent() const { return electrodeCurrent_; }
 
     // Erosion map diagnostics: 2D heat-map of cumulative groove depth at the
     // downstream face of the acceleration grid. depth_um is indexed as
@@ -84,6 +97,14 @@ private:
     int iteration_ = 0;
     double dt_ = 1e-9;
     double macroWeight_ = 1.0;  // computed at buildDomain, reused every step
+    std::vector<double> electrodeCurrent_;
+
+    // Common setup after the grid geometry exists: plasma plane, macro
+    // weight, RNG seeds and the initial field solve.
+    void finishBuild(const SimParams& params);
+
+    // Update grid_.plume* from params and the current ion population.
+    void updatePlumeModel(const SimParams& p);
 };
 
 } // namespace BEMCS

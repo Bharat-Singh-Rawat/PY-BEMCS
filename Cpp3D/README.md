@@ -427,6 +427,19 @@ Miller et al., J. Appl. Phys. 91, 984 (2002), with E the lab-frame ion energy in
 ### Dimensional Scaling (10× / 100×)
 Self-similar scaling by s: lengths, voltages and temperatures ÷ s; plasma and neutral densities × s; timestep ÷ √s. This preserves the E-field, beam perveance, Debye length relative to the geometry, and CEX collisionality. Sputter, SEE and CEX cross-sections are evaluated at the physical energy.
 
+## Benchmark Against Measurements
+
+Beamlet divergence vs perveance is compared with the tabulated two-grid xenon data of Aston (1977, NASA CR-135317). The code reproduces the low-perveance divergence within the ±1° measurement accuracy, the perveance of minimum divergence (NPPH ≈ 2.5), and the perveance limit with the onset of direct impingement. Near the optimum it gives divergence 1–4° below the far-field measurement. Setup, data, results and how to reproduce: [`benchmarks/README.md`](benchmarks/README.md).
+
+<p align="center"><img src="benchmarks/results/divergence_vs_perveance.png" alt="Divergence vs perveance benchmark" width="640"></p>
+
+### Plume Electrons and Source Injection
+
+- `plumeElectrons` (default on): a Boltzmann electron fluid downstream of the last grid, n = n∞ exp((V − V∞)/Te∞). By default n∞ is set every step to the mean beam-ion density near the downstream boundary, so the plume is quasi-neutral as it is with a neutralizer.
+- `injectFullCrossSection`: inject source ions over the whole upstream face, rather than only inside the screen aperture. The extracted current is then set by the sheath and the screen grid. The benchmark uses this.
+- `Simulator3D::getElectrodeIonCurrent()`: ion current that struck each electrode in the last step (impingement diagnostic).
+- `Simulator3D::buildDomainFromMasks()`: build a domain from voxelized electrodes with given voltages, for imported CAD geometry.
+
 ## Physics Validation Tests
 
 The physics core builds as a separate library (`bemcs_core`) with no Qt or VTK dependency. A test suite compares it against analytic results:
@@ -451,6 +464,7 @@ ctest --test-dir build-tests --output-on-failure   # or ./build-tests/bemcs_test
 | Sputter units | damage = Y · W · accel / atoms per cell |
 | Thermal | radiated power = deposited power at steady state |
 | Two-grid optics | Poisson–Boltzmann converges; electrodes exactly at their voltage |
+| Domain from masks | identical to the built-in geometry path |
 
 ---
 
