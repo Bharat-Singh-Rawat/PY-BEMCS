@@ -19,7 +19,10 @@ constexpr double MOLY_DENSITY   = 10280.0;  // [kg/m³]
 constexpr double MOLY_CP        = 250.0;    // [J/(kg·K)]
 constexpr double MOLY_K         = 138.0;    // [W/(m·K)]
 constexpr double MOLY_ALPHA_CTE = 4.8e-6;   // Coeff. thermal expansion [1/K]
-constexpr double MOLY_EMISSIVITY = 0.8;
+constexpr double MOLY_MOLAR_MASS = 95.95e-3; // [kg/mol]
+constexpr double AVOGADRO       = 6.02214076e23;
+// Atomic number density of Mo [atoms/m^3] (~6.45e28)
+constexpr double MOLY_NUMBER_DENSITY = MOLY_DENSITY / MOLY_MOLAR_MASS * AVOGADRO;
 
 // Stefan-Boltzmann constant
 constexpr double SIGMA_SB = 5.670374419e-8; // [W/(m²·K⁴)]

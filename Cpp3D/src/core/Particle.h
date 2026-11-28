@@ -23,15 +23,16 @@ struct ParticleArray {
     std::vector<double> vx, vy, vz;    // Velocity [m/s]
     std::vector<Species> species;       // Particle type
     std::vector<double>  weight;        // Macro-particle weight
-    std::vector<bool>    alive;         // Active flag
+    std::vector<uint8_t> alive;         // Active flag (uint8_t, not vector<bool>: safe for parallel writes)
     size_t count = 0;                   // Number of active particles
     size_t capacity = 0;
 
+    // Pre-allocate storage. Only grows the vectors' allocation; `capacity`
+    // tracks the *size* of the vectors, which add() relies on for indexing.
     void reserve(size_t n) {
         x.reserve(n); y.reserve(n); z.reserve(n);
         vx.reserve(n); vy.reserve(n); vz.reserve(n);
         species.reserve(n); weight.reserve(n); alive.reserve(n);
-        capacity = n;
     }
 
     void resize(size_t n) {
@@ -39,10 +40,7 @@ struct ParticleArray {
         vx.resize(n, 0.0); vy.resize(n, 0.0); vz.resize(n, 0.0);
         species.resize(n, Species::Ion);
         weight.resize(n, 1.0);
-        // Preserve alive status of existing particles; only new slots get false
-        size_t oldSize = alive.size();
-        alive.resize(n);
-        for (size_t i = oldSize; i < n; i++) alive[i] = false;
+        alive.resize(n, 0);  // existing entries preserved, new slots dead
         capacity = n;
     }
 
@@ -59,7 +57,7 @@ struct ParticleArray {
         vx[idx] = pvx; vy[idx] = pvy; vz[idx] = pvz;
         species[idx] = sp;
         weight[idx] = w;
-        alive[idx] = true;
+        alive[idx] = 1;
         count++;
         return idx;
     }
@@ -74,7 +72,7 @@ struct ParticleArray {
                     vx[writeIdx] = vx[i]; vy[writeIdx] = vy[i]; vz[writeIdx] = vz[i];
                     species[writeIdx] = species[i];
                     weight[writeIdx] = weight[i];
-                    alive[writeIdx] = true;
+                    alive[writeIdx] = 1;
                 }
                 writeIdx++;
             }
@@ -125,7 +123,10 @@ struct SimParams {
 
     // Acceleration / erosion
     double accelFactor      = 1.0;
-    double cellFailThreshold = 10000.0;
+    // A cell is removed once the sputtered atoms reach this fraction of the
+    // atoms it contains (1.0 = the whole voxel has been sputtered away).
+    // grid.damage stores the same dimensionless fraction.
+    double cellFailThreshold = 1.0;
     double macroWeight      = 3e5;
 
     // RF co-extraction
@@ -143,6 +144,24 @@ struct SimParams {
     // Advanced
     double plasmaOffset_V  = 20.0;
     double dt              = 1e-9;   // Timestep [s]
+
+    // Downstream (z = Lz) potential boundary. false: Dirichlet at
+    // downstreamV_V (a neutralised plume at fixed potential). true: Neumann
+    // (zero normal field). The x/y side faces are always symmetry planes
+    // (Neumann for the field, specular reflection for particles), because the
+    // domain models one aperture of a periodic grid array.
+    bool   downstreamNeumann = false;
+    double downstreamV_V     = 0.0;
+
+    // Ion-induced secondary electron yield (Xe+ on Mo is ~0.02, dominated by
+    // potential emission and nearly energy-independent below a few keV).
+    double seeYield        = 0.02;
+
+    // Total hemispherical emissivity of the grid material (Mo ~0.1-0.3).
+    double emissivity      = 0.2;
+
+    // RNG seed for injection/collisions. 0 = non-deterministic.
+    unsigned rngSeed       = 0;
 
     // Simulation mode
     enum Mode { Both, Thermal, Erosion };

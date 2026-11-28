@@ -10,6 +10,22 @@ ParticleManager::ParticleManager()
       normal_(0.0, 1.0),
       uniform_(0.0, 1.0) {}
 
+void ParticleManager::seed(unsigned s) {
+    rng_.seed(s ? s : std::random_device{}());
+    normal_.reset();
+    uniform_.reset();
+}
+
+namespace {
+// Normal velocity component of particles crossing a plane from a Maxwellian
+// (flux-weighted half-Maxwellian): Rayleigh distributed, sigma*sqrt(-2 ln U).
+template <class Rng, class Uni>
+double fluxNormal(Rng& rng, Uni& uni, double sigma) {
+    double u = std::max(uni(rng), 1e-300);
+    return sigma * std::sqrt(-2.0 * std::log(u));
+}
+} // namespace
+
 void ParticleManager::injectIons(ParticleArray& ions, const Grid3D& grid,
                                   const SimParams& params) {
     if (params.grids.empty()) return;
@@ -60,12 +76,15 @@ void ParticleManager::injectSourceElectrons(ParticleArray& electrons,
     if (!params.rfEnable || params.grids.empty()) return;
 
     double Te = params.electronTemp_eV;
-    double v_e_th = std::sqrt(2.0 * Q_E * Te / M_ELECTRON);
+    // Per-component Maxwellian spread sqrt(kT/m) and mean speed
+    // sqrt(8kT/(pi m)); one-sided random flux is n * vMean / 4.
+    double sigma_e = std::sqrt(Q_E * Te / M_ELECTRON);
+    double vMean_e = std::sqrt(8.0 * Q_E * Te / (PI * M_ELECTRON));
     double rMax = std::max(params.grids[0].hole_radius_mm - grid.dx, 0.0);
     double rMax_m = rMax * 1e-3;
     double injArea = PI * rMax_m * rMax_m;
 
-    double I_e = Q_E * 0.25 * params.plasmaDensity * v_e_th * injArea;
+    double I_e = Q_E * 0.25 * params.plasmaDensity * vMean_e * injArea;
     double chargePerMacro = Q_E * params.macroWeight;
     double numFloat = (I_e * params.dt) / chargePerMacro;
 
@@ -74,7 +93,6 @@ void ParticleManager::injectSourceElectrons(ParticleArray& electrons,
 
     if (numInject <= 0) return;
 
-    double v_bohm = std::sqrt(Q_E * Te / M_XE);
     double cx = grid.Lx / 2.0;
     double cy = grid.Ly / 2.0;
 
@@ -85,9 +103,9 @@ void ParticleManager::injectSourceElectrons(ParticleArray& electrons,
         double py = cy + r * std::sin(theta);
         double pz = 2.0 * grid.dz; // Near upstream Z=0, scales with cell size
 
-        double pvx = normal_(rng_) * v_e_th;
-        double pvy = normal_(rng_) * v_e_th;
-        double pvz = std::abs(normal_(rng_)) * v_e_th + v_bohm; // Z = beam
+        double pvx = normal_(rng_) * sigma_e;
+        double pvy = normal_(rng_) * sigma_e;
+        double pvz = fluxNormal(rng_, uniform_, sigma_e); // into the domain
 
         electrons.add(px, py, pz, pvx, pvy, pvz, Species::Electron,
                       params.macroWeight);
@@ -101,7 +119,7 @@ void ParticleManager::injectNeutralizerElectrons(ParticleArray& electrons,
     if (numInject <= 0) return;
 
     double Te = params.neutElectronTemp;
-    double v_e_th = std::sqrt(2.0 * Q_E * Te / M_ELECTRON);
+    double v_e_th = std::sqrt(Q_E * Te / M_ELECTRON);  // per-component sigma
     double cx = grid.Lx / 2.0;
     double cy = grid.Ly / 2.0;
     double neutR = params.neutR_mm;
@@ -139,46 +157,71 @@ void ParticleManager::accumulateCharge(ParticleArray& particles, Grid3D& grid,
 ParticleManager::HitInfo
 ParticleManager::removeDeadParticles(ParticleArray& particles,
                                       const Grid3D& grid,
-                                      double mass, bool trackHits) {
+                                      double mass, double dt, bool trackHits) {
     HitInfo info;
+    const double Lx = grid.Lx, Ly = grid.Ly, Lz = grid.Lz;
+    const double hStep = 0.5 * std::min({grid.dx, grid.dy, grid.dz});
+
+    // Mirror a coordinate into [0, L] (specular reflection at both faces).
+    auto fold = [](double& p, double L) -> bool {
+        bool flipped = false;
+        for (int k = 0; k < 4 && (p < 0.0 || p > L); k++) {
+            p = (p < 0.0) ? -p : 2.0 * L - p;
+            flipped = !flipped;
+        }
+        return flipped;
+    };
 
     for (size_t i = 0; i < particles.count; i++) {
         if (!particles.alive[i]) continue;
 
-        double px = particles.x[i];
-        double py = particles.y[i];
-        double pz = particles.z[i];
+        double px = particles.x[i], py = particles.y[i], pz = particles.z[i];
+        if (std::isnan(px) || std::isnan(py) || std::isnan(pz)) {
+            particles.alive[i] = 0;
+            continue;
+        }
 
-        bool outOfBounds = (px < 0 || px > grid.Lx ||
-                            py < 0 || py > grid.Ly ||
-                            pz < 0 || pz > grid.Lz ||
-                            std::isnan(px));
+        // Start of this step's straight path (positions in mm, v in m/s).
+        const double sx = px - particles.vx[i] * dt * 1000.0;
+        const double sy = py - particles.vy[i] * dt * 1000.0;
+        const double sz = pz - particles.vz[i] * dt * 1000.0;
+        const double len = std::sqrt((px - sx) * (px - sx) + (py - sy) * (py - sy) +
+                                     (pz - sz) * (pz - sz));
+        const int nSamp = std::max(1, static_cast<int>(std::ceil(len / hStep)));
 
-        bool hitBound = !outOfBounds && grid.isInsideBoundary(px, py, pz);
-
-        if (outOfBounds || hitBound) {
-            particles.alive[i] = false;
-
-            // Skip impacts on the z=0 plasma-source boundary (not a grid)
-            if (trackHits && hitBound && pz > grid.dz) {
-                double v2 = particles.vx[i] * particles.vx[i] +
-                            particles.vy[i] * particles.vy[i] +
-                            particles.vz[i] * particles.vz[i];
-                double E_eV = (0.5 * mass * v2) / Q_E;
-
-                int ix = std::clamp(static_cast<int>(std::round(px / grid.dx)),
-                                    0, grid.nx - 1);
-                int iy = std::clamp(static_cast<int>(std::round(py / grid.dy)),
-                                    0, grid.ny - 1);
-                int iz = std::clamp(static_cast<int>(std::round(pz / grid.dz)),
-                                    0, grid.nz - 1);
-
-                info.hitIndices.push_back(i);
-                info.hitEnergies_eV.push_back(E_eV);
-                info.hitIx.push_back(ix);
-                info.hitIy.push_back(iy);
-                info.hitIz.push_back(iz);
+        bool hit = false, lost = false;
+        double hx = 0, hy = 0, hz = 0;
+        for (int k = 1; k <= nSamp; k++) {
+            const double t = static_cast<double>(k) / nSamp;
+            double qx = sx + t * (px - sx), qy = sy + t * (py - sy), qz = sz + t * (pz - sz);
+            if (qz < 0.0 || qz > Lz) { lost = true; break; }
+            fold(qx, Lx); fold(qy, Ly);
+            if (grid.isInsideBoundary(qx, qy, qz)) {
+                hit = true; hx = qx; hy = qy; hz = qz;
+                break;
             }
+        }
+
+        if (!hit && !lost) {
+            // Survived: apply the side-wall reflection to the end point.
+            if (fold(px, Lx)) particles.vx[i] = -particles.vx[i];
+            if (fold(py, Ly)) particles.vy[i] = -particles.vy[i];
+            particles.x[i] = px; particles.y[i] = py;
+            continue;
+        }
+
+        particles.alive[i] = 0;
+
+        // Skip impacts on the z=0 plasma-source boundary (not a grid)
+        if (trackHits && hit && hz > grid.dz) {
+            const double v2 = particles.vx[i] * particles.vx[i] +
+                              particles.vy[i] * particles.vy[i] +
+                              particles.vz[i] * particles.vz[i];
+            info.hitIndices.push_back(i);
+            info.hitEnergies_eV.push_back(0.5 * mass * v2 / Q_E);
+            info.hitIx.push_back(std::clamp(static_cast<int>(std::lround(hx / grid.dx)), 0, grid.nx - 1));
+            info.hitIy.push_back(std::clamp(static_cast<int>(std::lround(hy / grid.dy)), 0, grid.ny - 1));
+            info.hitIz.push_back(std::clamp(static_cast<int>(std::lround(hz / grid.dz)), 0, grid.nz - 1));
         }
     }
 

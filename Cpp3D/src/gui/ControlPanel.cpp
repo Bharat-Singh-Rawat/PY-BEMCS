@@ -1,4 +1,5 @@
 #include "gui/ControlPanel.h"
+#include <cmath>
 #include <QScrollArea>
 #include <QHBoxLayout>
 
@@ -132,7 +133,9 @@ void ControlPanel::setupUI() {
     mainLay->addLayout(row);
     row = createSpinRow("Accel. Factor:", spinAccel_, 1, 1e16, 1, 1e12, 0);
     mainLay->addLayout(row);
-    row = createSpinRow("Cell Fail Thresh:", spinThresh_, 0.1, 1e5, 10000, 0.1, 1);
+    row = createSpinRow("Cell Fail Thresh:", spinThresh_, 0.01, 10, 1.0, 0.1, 2);
+    spinThresh_->setToolTip("A cell is removed once this fraction of its atoms\n"
+                            "has been sputtered away (1.0 = whole voxel).");
     mainLay->addLayout(row);
 
     mainLay->addSpacing(10);
@@ -171,12 +174,11 @@ void ControlPanel::setupUI() {
     comboDimScale_ = new QComboBox();
     comboDimScale_->addItems({"1x (Physical)", "10x (Resolve Debye)", "100x (Fine Debye)"});
     comboDimScale_->setToolTip(
-        "Self-similar PIC scaling to make the Debye length resolvable.\n"
-        "10x:  divide all lengths and voltages by 10; plasma density * 100;\n"
-        "      timestep / 10. Preserves E-field on particles.\n"
-        "100x: same with factor 100.\n"
-        "Affects domain, cells, grid optics, neutralizer, voltages, dt,\n"
-        "and plasma/neutral densities (temperatures stay physical).");
+        "Self-similar PIC scaling (shrink the problem by s).\n"
+        "Lengths, voltages and temperatures / s; plasma and neutral\n"
+        "densities * s; timestep / sqrt(s). E-field, perveance, Debye\n"
+        "length / feature size and CEX collisionality are preserved.\n"
+        "Sputter, SEE and CEX cross-sections use the physical energy.");
     scaleRow->addWidget(lblScale);
     scaleRow->addWidget(comboDimScale_);
     mainLay->addLayout(scaleRow);
@@ -388,10 +390,13 @@ SimParams ControlPanel::getParams() const {
     p.dt = spinDt_->value() * 1e-9; // convert ns → s
 
     // ── Dimensional scaling for Debye-length resolution ─────────────────
-    // Self-similar PIC scaling: divide all lengths by s, divide all potentials
-    // by s to preserve E = -∇V on particles, divide dt by s for CFL, and
-    // multiply plasma/neutral densities by s² so λ_D ∝ 1/sqrt(n) also shrinks
-    // with the geometry. Temperatures stay at their physical values.
+    // Self-similar electrostatic PIC scaling by s: L -> L/s, V -> V/s keeps
+    // E = -grad V. Poisson then needs rho -> s*rho (n -> s*n); the Debye
+    // length sqrt(eps0 Te / n e^2) shrinks by s only if Te -> Te/s as well.
+    // Energies scale as 1/s, so speeds as 1/sqrt(s) and times (L/v) as
+    // 1/sqrt(s). Neutral density -> s*n keeps the CEX mean free path / L
+    // fixed. Material models (sputter, SEE, CEX cross-section) are evaluated
+    // at the physical energy E*s.
     double s = 1.0;
     if (comboDimScale_->currentIndex() == 1) s = 10.0;
     else if (comboDimScale_->currentIndex() == 2) s = 100.0;
@@ -400,7 +405,6 @@ SimParams ControlPanel::getParams() const {
 
     if (s != 1.0) {
         const double invS = 1.0 / s;
-        const double s2   = s * s;
 
         // Domain & cells
         p.Lx *= invS; p.Ly *= invS; p.Lz *= invS;
@@ -421,17 +425,26 @@ SimParams ControlPanel::getParams() const {
         // Other potentials
         p.plasmaOffset_V *= invS;
         p.rfAmplitudeV   *= invS;
+        p.downstreamV_V  *= invS;
+
+        // Temperatures (energies)
+        p.electronTemp_eV  *= invS;
+        p.ionTemp_eV       *= invS;
+        p.neutralTemp_K    *= invS;
+        p.neutElectronTemp *= invS;
 
         // Neutralizer position and radius
         p.neutX_mm *= invS;
         p.neutR_mm *= invS;
 
-        // Densities: λ_D ∝ 1/sqrt(n), so n × s² scales λ_D by 1/s
-        p.plasmaDensity  *= s2;
-        p.neutralDensity *= s2;
+        // Densities
+        p.plasmaDensity  *= s;
+        p.neutralDensity *= s;
 
-        // CFL: smaller cells need proportionally smaller dt
-        p.dt *= invS;
+        // Time: speeds scale as 1/sqrt(s), lengths as 1/s
+        p.dt /= std::sqrt(s);
+        // RF: keep the number of RF periods per transit time
+        p.rfFreqMHz *= std::sqrt(s);
     }
 
     return p;

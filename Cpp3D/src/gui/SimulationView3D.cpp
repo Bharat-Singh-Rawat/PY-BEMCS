@@ -152,8 +152,9 @@ void SimulationView3D::buildSolidGridSurface(const Grid3D& grid) {
 
                             // Color by damage level
                             double dmg = grid.damage[id];
-                            if (dmg > 0.01) {
-                                double t = std::min(dmg / 50.0, 1.0);
+                            // damage = fraction of the cell sputtered away
+                            if (dmg > 1e-3) {
+                                double t = std::min(dmg, 1.0);
                                 unsigned char c[3] = {
                                     static_cast<unsigned char>(solidColor[0] + t * (damageColor[0] - solidColor[0])),
                                     static_cast<unsigned char>(solidColor[1] + t * (damageColor[1] - solidColor[1])),

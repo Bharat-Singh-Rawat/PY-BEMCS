@@ -30,9 +30,12 @@ void Simulator3D::buildDomain(const SimParams& params) {
     grid_.buildDomain(p);
     ions_.clear();
     electrons_.clear();
+    particleMgr_.seed(params.rngSeed);
+    collisions_.seed(params.rngSeed ? params.rngSeed + 1u : 0u);
 
-    // Initial Poisson solve (many iterations for convergence)
-    poisson_.solveWithBoltzmann(grid_, p, 30, 500);
+    // Initial Poisson-Boltzmann solve from V = 0: allow plenty of Newton
+    // steps and CG iterations; later steps are warm-started.
+    poisson_.solveWithBoltzmann(grid_, p, 30, 5000);
 }
 
 bool Simulator3D::step(const SimParams& params) {
@@ -57,7 +60,7 @@ bool Simulator3D::step(const SimParams& params) {
                     grid_.V_fixed[i] = p.grids[rfIdx].voltage_V + v_rf;
                 }
             }
-            poisson_.solveWithBoltzmann(grid_, p, 2, 100);
+            poisson_.solveWithBoltzmann(grid_, p, 3, 1000);
         }
     }
 
@@ -70,9 +73,10 @@ bool Simulator3D::step(const SimParams& params) {
     grid_.clearRho();
     particleMgr_.accumulateCharge(ions_, grid_, +1.0, p.macroWeight);
     particleMgr_.accumulateCharge(electrons_, grid_, -1.0, p.macroWeight);
+    grid_.finalizeChargeDensity();
 
-    // ── C. Poisson solve ────────────────────────────────────────────────
-    poisson_.solveWithBoltzmann(grid_, p, 5, 200);
+    // ── C. Poisson solve (Newton, warm-started from the last step) ──────
+    poisson_.solveWithBoltzmann(grid_, p, 5, 1000);
 
     // ── D. Boris push ──────────────────────────────────────────────────
     if (ions_.count > 0) {
@@ -83,14 +87,12 @@ bool Simulator3D::step(const SimParams& params) {
     }
 
     // ── E. Hit detection & removal ─────────────────────────────────────
-    auto ionHits = particleMgr_.removeDeadParticles(ions_, grid_, M_XE, true);
-    particleMgr_.removeDeadParticles(electrons_, grid_, M_ELECTRON, false);
+    auto ionHits = particleMgr_.removeDeadParticles(ions_, grid_, M_XE, dt_, true);
+    particleMgr_.removeDeadParticles(electrons_, grid_, M_ELECTRON, dt_, false);
 
     // ── F. Thermal effects ─────────────────────────────────────────────
     if (p.simMode == SimParams::Both || p.simMode == SimParams::Thermal) {
-        thermal_.applyImpactHeating(grid_, ionHits, M_XE, p.macroWeight);
-        thermal_.applyRadiativeCooling(grid_, p);
-        thermal_.conductionStep(grid_, p);
+        thermal_.advance(grid_, ionHits, M_XE, p);
         thermal_.updateGridTemps(grid_);
     }
 
@@ -103,7 +105,7 @@ bool Simulator3D::step(const SimParams& params) {
             // Cells eroded — rebuild interior mask and re-solve potential
             // (sputtering already cleared isBound/gridMasks for removed cells)
             grid_.rebuildInteriorMask();
-            poisson_.solveWithBoltzmann(grid_, p, 10, 300);
+            poisson_.solveWithBoltzmann(grid_, p, 10, 2000);
             remeshed = true;
         }
     }
