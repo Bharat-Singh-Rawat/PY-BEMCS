@@ -126,6 +126,31 @@ When generating the simulation domain (`build_domain`), the physics engine autom
 
 <p align="center"><sub>More simulation videos (MP4) are in <a href="examples/"><code>examples/</code></a>.</sub></p>
 
+### 🧊 3D PIC Simulation (`Cpp3D/`)
+
+<p align="center">
+  <i>Full 3D beamlet extraction with charge-exchange sputter erosion (screen +1650 V, accel −350 V). Half-section cutaway: electrodes are coloured by sputter damage, and the downstream face of the accel grid wears into the pits-and-grooves pattern as CEX ions (magenta) strike it.</i>
+</p>
+
+<p align="center">
+  <img src="Cpp3D/docs/media/sputter_erosion_3d.gif" alt="3D beam extraction with sputter erosion" width="720">
+</p>
+
+<table align="center">
+  <tr>
+    <td align="center" width="50%">
+      <img src="Cpp3D/docs/media/beam_extraction_side.gif" alt="Beamlet extraction, side cut" width="420"><br>
+      <i>Cut through the aperture: potential map with equipotentials; ions coloured by energy.</i>
+    </td>
+    <td align="center" width="50%">
+      <img src="Cpp3D/docs/media/beam_extraction_3d.gif" alt="Beamlet extraction, 3D view" width="420"><br>
+      <i>3D view of the beamlet forming and passing through both grids.</i>
+    </td>
+  </tr>
+</table>
+
+<p align="center"><sub>Full-quality video: <a href="Cpp3D/docs/media/sputter_erosion_3d.mp4"><code>sputter_erosion_3d.mp4</code></a> · details in <a href="Cpp3D/README.md"><code>Cpp3D/README.md</code></a></sub></p>
+
 ---
 
 ## 🛠️ Grid Material Properties
