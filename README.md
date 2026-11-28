@@ -117,72 +117,14 @@ When generating the simulation domain (`build_domain`), the physics engine autom
 ## 🎬 PY-BEMCS Demos
 
 <p align="center">
-  <i>Simulation demonstrating Xe+ beam extraction in a dual-grid ion optics system (Vscreen=1650V, Vaccel=-350V, n_plasma=1e16 m⁻³) without a neutralizer. Geometry and potential barriers dynamically evolve as primary and CEX ions erode the grids.</i>
+  <i>Space-charge solver: beam formation with ions and electrons, sputter damage, grid temperature, backstreaming and divergence diagnostics.</i>
 </p>
 
 <p align="center">
-  <video src="https://github.com/user-attachments/assets/0c6d243d-daea-444e-beed-82dcb215ad47" width="500px" autoplay loop muted playsinline>
-  </video>
+  <img src="examples/gifs/SpaceCharge_example.gif" alt="Space-charge solver example" width="720">
 </p>
 
----
-
-<p align="center">
-  <i>RF-based co-extraction of electrons and ions (m_e = m_Xe / 100).</i>
-</p>
-
-<p align="center">
-  <video src="https://github.com/user-attachments/assets/ce1ca173-62e1-433d-aff4-9aaafdbe117a" width="500px" autoplay loop muted playsinline>
-  </video>
-</p>
-
----
-
-<p align="center">
-  <i>Space charge neutralization of an ion beam (Vs=800V, Va=-600V) under various electron injection rates.</i>
-</p>
-
-<p align="center">
-  <video src="https://github.com/user-attachments/assets/f541d3a0-647e-4827-9dda-5e4ce4f7e235" width="500px" autoplay loop muted playsinline>
-  </video>
-</p>
-
-### More Examples
-
-<p align="center">
-  <i>Accel-grid failure from charge-exchange erosion (Vscreen=900V, Vaccel=-200V, 0.5 mm gap). CEX ions open up the accel aperture until the centreline potential rises past the -20 V electron-backstreaming limit and beam divergence jumps.</i>
-</p>
-
-<p align="center">
-  <img src="examples/gifs/CXfail.gif" alt="Accel grid failure from CEX erosion" width="640">
-</p>
-
----
-
-<p align="center">
-  <i>Stable dual-grid operation (Vscreen=1000V, Vaccel=-350V, 1 mm gap). The accel grid erodes slowly while the backstreaming margin stays near -310 V and divergence holds around 13.5°.</i>
-</p>
-
-<p align="center">
-  <img src="examples/gifs/Vs1000V.gif" alt="Dual-grid extraction at Vscreen=1000V" width="640">
-</p>
-
----
-
-<table align="center">
-  <tr>
-    <td align="center" width="50%">
-      <img src="examples/gifs/SpaceCharge_example.gif" alt="Space-charge solver example" width="420"><br>
-      <i>Space-charge solver: beam formation with ions and electrons, sputter damage, grid temperature, backstreaming and divergence diagnostics.</i>
-    </td>
-    <td align="center" width="50%">
-      <img src="examples/gifs/SpaceCharge_Solver_withElectron.gif" alt="Space-charge solver with electrons" width="420"><br>
-      <i>Space-charge solver with kinetic electrons over a long run (sped up 4×): accel-grid erosion and heating as the beam evolves.</i>
-    </td>
-  </tr>
-</table>
-
-<p align="center"><sub>Full-quality MP4s are in <a href="examples/"><code>examples/</code></a>.</sub></p>
+<p align="center"><sub>More simulation videos (MP4) are in <a href="examples/"><code>examples/</code></a>.</sub></p>
 
 ---
 
