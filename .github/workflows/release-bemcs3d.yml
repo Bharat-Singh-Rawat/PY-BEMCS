@@ -87,7 +87,9 @@ jobs:
         run: |
           cmake --install build --prefix stage
           wdq="$PREFIX/bin/windeployqt6.exe"; [[ -f "$wdq" ]] || wdq="$PREFIX/bin/windeployqt.exe"
-          "$wdq" --release --no-translations --compiler-runtime stage/bin/PYBEMCS3D.exe
+          qtp="$PREFIX/bin/qtpaths6.exe"; [[ -f "$qtp" ]] || qtp="$PREFIX/bin/qtpaths.exe"
+          ls "$PREFIX/bin" | grep -i -E 'windeployqt|qtpaths' || true
+          "$wdq" --qtpaths "$qtp" --release --no-translations --compiler-runtime stage/bin/PYBEMCS3D.exe
           ls stage/bin | head -50; du -sh stage
       - name: Installer
         run: |
