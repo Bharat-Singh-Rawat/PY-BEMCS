@@ -38,7 +38,15 @@ void CollisionHandler::processCEX(ParticleArray& ions, const Grid3D& grid,
     const double nDown = params.neutralDensityDownstream >= 0.0 ? params.neutralDensityDownstream
                                                                 : params.neutralDensity;
 
-    for (size_t i = 0; i < ions.count; i++) {
+    // CEX splitting: each new slow ion becomes k ions of weight W/k with
+    // independent thermal velocities (same charge, same expected erosion,
+    // k times the samples of the CEX population).
+    const int k = std::max(1, params.cexSplit);
+    struct NewIon { double x, y, z, w; };
+    std::vector<NewIon> extra;
+
+    const size_t n0 = ions.count;
+    for (size_t i = 0; i < n0; i++) {
         if (!ions.alive[i]) continue;
         if (ions.species[i] == Species::CEX_Ion) continue;
 
@@ -65,12 +73,21 @@ void CollisionHandler::processCEX(ParticleArray& ions, const Grid3D& grid,
             ions.vy[i] = normal_(rng_) * neutVth;
             ions.vz[i] = normal_(rng_) * neutVth;
             ions.species[i] = Species::CEX_Ion;
+            if (k > 1) {
+                const double w = ions.weight[i] / k;
+                ions.weight[i] = w;
+                for (int j = 1; j < k; j++) extra.push_back({ions.x[i], ions.y[i], ions.z[i], w});
+            }
         }
     }
+    for (const auto& e : extra)
+        ions.add(e.x, e.y, e.z, normal_(rng_) * neutVth, normal_(rng_) * neutVth,
+                 normal_(rng_) * neutVth, Species::CEX_Ion, e.w);
 }
 
 void CollisionHandler::emitElectrons(ParticleArray& electrons, int count, int ix, int iy,
-                                     int iz, const Grid3D& grid, const SimParams& params) {
+                                     int iz, const Grid3D& grid, const SimParams& params,
+                                     double weight) {
     if (count <= 0) return;
     // Outward surface normal at the impact node
     double n[3];
@@ -96,7 +113,7 @@ void CollisionHandler::emitElectrons(ParticleArray& electrons, int count, int ix
             electrons.add(ix * grid.dx + nx * grid.dx, iy * grid.dy + ny * grid.dy,
                           iz * grid.dz + nz * grid.dz,
                           vn * nx + v1 * t1x + v2 * t2x, vn * ny + v1 * t1y + v2 * t2y,
-                          vn * nz + v1 * t1z + v2 * t2z, Species::Electron, params.macroWeight);
+                          vn * nz + v1 * t1z + v2 * t2z, Species::Electron, weight);
             continue;
         }
         // Chung-Everhart energy (physical eV -> simulation units), cosine law
@@ -109,7 +126,7 @@ void CollisionHandler::emitElectrons(ParticleArray& electrons, int count, int ix
         electrons.add(ix * grid.dx + nx * grid.dx, iy * grid.dy + ny * grid.dy,
                       iz * grid.dz + nz * grid.dz,
                       vn * nx + v1 * t1x + v2 * t2x, vn * ny + v1 * t1y + v2 * t2y,
-                      vn * nz + v1 * t1z + v2 * t2z, Species::Electron, params.macroWeight);
+                      vn * nz + v1 * t1z + v2 * t2z, Species::Electron, weight);
     }
 }
 
@@ -143,7 +160,8 @@ void CollisionHandler::processSecondaryEmission(
             }
         }
         emitElectrons(electrons, sampleCount(gamma), ionHits.hitIx[h], ionHits.hitIy[h],
-                      ionHits.hitIz[h], grid, params);
+                      ionHits.hitIz[h], grid, params,
+                      h < ionHits.hitWeight.size() ? ionHits.hitWeight[h] : params.macroWeight);
     }
 
     // Electron-induced (Vaughan)
@@ -158,7 +176,8 @@ void CollisionHandler::processSecondaryEmission(
                 theta = std::acos(std::clamp(-(vx * n[0] + vy * n[1] + vz * n[2]) / v, 0.0, 1.0));
         }
         const double delta = SEE::vaughan(electronHits.hitEnergies_eV[h] * s, theta, mat);
-        emitElectrons(electrons, sampleCount(delta), ix, iy, iz, grid, params);
+        emitElectrons(electrons, sampleCount(delta), ix, iy, iz, grid, params,
+                      h < electronHits.hitWeight.size() ? electronHits.hitWeight[h] : params.macroWeight);
     }
 }
 

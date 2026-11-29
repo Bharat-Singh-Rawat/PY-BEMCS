@@ -113,6 +113,11 @@ struct SimParams {
     // in the gap is typically ~10x the downstream value (NSTAR: ~9e18 in
     // the gap, ~7.5e17 just downstream; Goebel & Katz 2008, Wirz 2008).
     double neutralDensityDownstream = -1.0;
+    // Split every new CEX ion into this many ions of 1/cexSplit the weight,
+    // with independent thermal velocities. Charge and expected erosion are
+    // unchanged; the CEX population (which drives accel-grid erosion) gets
+    // cexSplit times more samples.
+    int    cexSplit = 1;
 
     // Domain (mm)
     double Lx = 3.0, Ly = 3.0, Lz = 10.0;

@@ -644,6 +644,61 @@ int main() {
         check(emax <= 50.0 + 1e-9, "Chung-Everhart capped at 50 eV", emax, 50);
     });
 
+    // 20. Per-particle weights and CEX splitting: charge, particle weight
+    //     and sputter damage are conserved when CEX ions are split.
+    run("CEX splitting conserves charge, weight and damage", [] {
+        SimParams p;
+        p.Lx = p.Ly = 1.0; p.Lz = 2.0; p.dx = p.dy = p.dz = 0.1;
+        p.firstGridZ_mm = 0.0; p.dt = 1e-9;
+        p.neutralDensity = 1e25;                 // collision probability ~1
+        p.cexSplit = 8;
+        Grid3D g; g.initialize(p);
+        ParticleArray a;
+        const int N = 50; const double W = 1000.0;
+        for (int i = 0; i < N; i++)
+            a.add(0.5, 0.5, 1.0, 0, 0, 4e4, Species::Ion, W);
+        CollisionHandler ch; ch.seed(3);
+        ch.processCEX(a, g, p);
+        double wsum = 0; int ncex = 0;
+        for (size_t i = 0; i < a.count; i++) {
+            wsum += a.weight[i];
+            ncex += a.species[i] == Species::CEX_Ion;
+        }
+        check(a.count == static_cast<size_t>(N * 8), "N x k particles after splitting", a.count, N * 8);
+        check(ncex == N * 8, "all CEX", ncex, N * 8);
+        near(wsum / (N * W), 1.0, 1e-12, "total weight conserved");
+        // Deposited charge follows the per-particle weights
+        ParticleManager pm;
+        pm.accumulateCharge(a, g, +1.0, W);      // macroWeight argument must be ignored
+        g.finalizeChargeDensity();
+        const double cellV = std::pow(g.dx * 1e-3, 3);
+        double total = 0.0;
+        for (int iz = 0; iz < g.nz; iz++)
+            for (int iy = 0; iy < g.ny; iy++)
+                for (int ix = 0; ix < g.nx; ix++)
+                    total += g.rho[g.idx(ix, iy, iz)] * g.nodeVolumeFraction(ix, iy, iz) * cellV;
+        near(total / (Q_E * N * W), 1.0, 1e-9, "deposited charge = Q x total weight");
+        // Damage uses each hit's weight: k hits of W/k = 1 hit of W
+        Grid3D g2 = plates(0.0, 1.0, 1.0, 0.1);
+        const size_t id = g2.idx(3, 3, 5); g2.isBound[id] = 1;
+        ParticleManager::HitInfo one, split;
+        one.hitIndices = {0}; one.hitEnergies_eV = {300.0};
+        one.hitIx = {3}; one.hitIy = {3}; one.hitIz = {5}; one.hitWeight = {W};
+        for (int j = 0; j < 8; j++) {
+            split.hitIndices.push_back(j); split.hitEnergies_eV.push_back(300.0);
+            split.hitIx.push_back(3); split.hitIy.push_back(3); split.hitIz.push_back(5);
+            split.hitWeight.push_back(W / 8);
+        }
+        SimParams q; q.cellFailThreshold = 1e9; q.macroWeight = 12345.0;   // must not be used
+        SputteringModel sm;
+        Grid3D gA = g2, gB = g2;
+        sm.accumulateDamage(gA, one, q); sm.accumulateDamage(gB, split, q);
+        near(gB.damage[id] / gA.damage[id], 1.0, 1e-12, "8 hits of W/8 = 1 hit of W");
+        const double want = SputteringModel::sputterYield(300.0, 1.0, q) * W /
+                            (gridMaterial(q.gridMaterial).numberDensity() * std::pow(g2.dx * 1e-3, 3));
+        near(gA.damage[id] / want, 1.0, 1e-12, "damage uses the hit weight, not macroWeight");
+    });
+
     std::printf("\n%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

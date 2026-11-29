@@ -157,14 +157,17 @@ void ParticleManager::injectNeutralizerElectrons(ParticleArray& electrons,
 void ParticleManager::accumulateCharge(ParticleArray& particles, Grid3D& grid,
                                         double chargeSign,
                                         double macroWeight) const {
+    // Each particle deposits its own weight (CEX splitting creates lighter
+    // particles); macroWeight is kept in the signature for callers.
+    (void)macroWeight;
     double cellVol = (grid.dx * 1e-3) * (grid.dy * 1e-3) * (grid.dz * 1e-3);
-    double chargeDensity = chargeSign * Q_E * macroWeight / cellVol;
+    const double perWeight = chargeSign * Q_E / cellVol;
 
     #pragma omp parallel for schedule(static)
     for (int i = 0; i < static_cast<int>(particles.count); i++) {
         if (!particles.alive[i]) continue;
         grid.accumulateCharge(particles.x[i], particles.y[i], particles.z[i],
-                              chargeDensity);
+                              perWeight * particles.weight[i]);
     }
 }
 
@@ -242,6 +245,7 @@ ParticleManager::removeDeadParticles(ParticleArray& particles,
             info.hitVy.push_back(flipY ? -particles.vy[i] : particles.vy[i]);
             info.hitVz.push_back(particles.vz[i]);
             info.hitSpecies.push_back(particles.species[i]);
+            info.hitWeight.push_back(particles.weight[i]);
         }
     }
 

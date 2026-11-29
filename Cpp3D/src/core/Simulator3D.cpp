@@ -143,8 +143,10 @@ bool Simulator3D::step(const SimParams& params) {
     for (size_t h = 0; h < ionHits.hitIndices.size(); h++) {
         const size_t id = grid_.idx(ionHits.hitIx[h], ionHits.hitIy[h], ionHits.hitIz[h]);
         for (size_t k = 0; k < grid_.originalGridMasks.size(); k++)
-            if (grid_.originalGridMasks[k][id]) { electrodeCurrent_[k] += Q_E * p.macroWeight / dt_; break; }
+            if (grid_.originalGridMasks[k][id]) { electrodeCurrent_[k] += Q_E * ionHits.hitWeight[h] / dt_; break; }
     }
+
+    lastIonHits_ = ionHits;
 
     // ── F. Thermal effects ─────────────────────────────────────────────
     if (p.simMode == SimParams::Both || p.simMode == SimParams::Thermal) {
@@ -270,14 +272,18 @@ double Simulator3D::getBeamDivergence(const SimParams& params) const {
 double Simulator3D::getSaddlePointPotential(const SimParams& params) const {
     if (params.grids.size() < 2) return 0.0;
 
+    // Minimum potential on the aperture axis from the accel-grid mid-plane
+    // to the downstream boundary: the electron-backstreaming barrier, which
+    // usually sits slightly downstream of the accel grid.
     double g2Start = params.firstGridZ_mm + params.grids[0].thickness_mm + params.grids[0].gap_mm;
     double g2Center = g2Start + params.grids[1].thickness_mm / 2.0;
 
     int ix = grid_.nx / 2;
     int iy = grid_.ny / 2;
-    int iz = std::clamp(static_cast<int>(g2Center / grid_.dz), 0, grid_.nz - 1);
-
-    return grid_.V[grid_.idx(ix, iy, iz)];
+    int iz0 = std::clamp(static_cast<int>(g2Center / grid_.dz), 0, grid_.nz - 1);
+    double vmin = grid_.V[grid_.idx(ix, iy, iz0)];
+    for (int iz = iz0; iz < grid_.nz; iz++) vmin = std::min(vmin, grid_.V[grid_.idx(ix, iy, iz)]);
+    return vmin;
 }
 
 double Simulator3D::getMeanIonEnergy() const {

@@ -87,6 +87,10 @@ if(BUILD_TESTS)
     target_link_libraries(nstar_erosion PRIVATE bemcs_core)
     set_target_properties(nstar_erosion PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
 
+    add_executable(nstar_rehit benchmarks/nstar_rehit.cpp)
+    target_link_libraries(nstar_rehit PRIVATE bemcs_core)
+    set_target_properties(nstar_rehit PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+
     # CAD import example: beam extraction through a section of a STEP grid set
     add_executable(cad_beam_extraction examples/cad_beam_extraction.cpp)
     target_link_libraries(cad_beam_extraction PRIVATE bemcs_geometry)

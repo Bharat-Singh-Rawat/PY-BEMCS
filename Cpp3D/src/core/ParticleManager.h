@@ -41,6 +41,7 @@ public:
         // components are mirrored if the path crossed a symmetry wall)
         std::vector<double> hitVx, hitVy, hitVz;
         std::vector<Species> hitSpecies;
+        std::vector<double> hitWeight;          // macro weight of the particle
     };
 
     // Apply boundary conditions after a push and remove lost particles:

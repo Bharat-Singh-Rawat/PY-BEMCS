@@ -139,7 +139,8 @@ bool SputteringModel::accumulateDamage(Grid3D& grid,
         // compresses that many steps' worth of real time into one. damage is
         // the fraction of the cell's atoms sputtered away, so the rate no
         // longer depends on dt (macroWeight is proportional to dt).
-        grid.damage[id] += Y * params.macroWeight * params.accelFactor / atomsPerCell;
+        const double W = h < hits.hitWeight.size() ? hits.hitWeight[h] : params.macroWeight;
+        grid.damage[id] += Y * W * params.accelFactor / atomsPerCell;
     }
 
     // Check for broken cells

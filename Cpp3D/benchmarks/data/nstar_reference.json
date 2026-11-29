@@ -1,0 +1,34 @@
+{
+  "_about": "NSTAR accelerator-grid erosion reference data for benchmarks/nstar_erosion.cpp. Values marked 'digitised' were read off published plots (about +/-5-10% reading error). Depths are below the original downstream surface; accel thickness 510 um.",
+  "accel_thickness_um": 510,
+  "sources": {
+    "A04": "J. R. Anderson, A. Sengupta, J. R. Brophy, 'Post-test analysis of the Deep Space One spare flight thruster ion optics', AIAA-2004-3610 (2004)",
+    "P97": "J. E. Polk et al., 'In-situ, time-resolved accelerator grid erosion measurements in the NSTAR 8000 hour life test', AIAA-97-3192 (1997)",
+    "P99": "J. E. Polk et al., 'An overview of the results from an 8200 hour wear test of the NSTAR ion thruster', AIAA-99-2446 (1999)",
+    "F07": "C. C. Farnell, 'Performance and lifetime simulation of ion thruster optics', PhD dissertation, Colorado State University (2007), Tables 7.4-7.7, Fig. 7.19"
+  },
+  "elt_center_pit_depth": {
+    "_note": "ELT centre-hole pit depth vs run time, [A04] Fig. 18 (digitised). TH12 to 0.45 kh, TH15 (1.76 A, -180 V) to 4.69-4.94 kh, then TH8 (1.10 A).",
+    "time_kh": [1.4, 2.6, 3.4, 4.7, 4.95, 6.4, 8.1, 9.5, 10.45],
+    "depth_um": [65, 115, 140, 165, 170, 180, 210, 225, 240],
+    "th15_until_kh": 4.94
+  },
+  "elt_center_pit_rate_um_per_khr": {"first_2kh": 45, "th15_after_2kh": 23, "th8": 13, "_src": "A04 p.6"},
+  "ldt_center": {
+    "_note": "8,200 h LDT at TH15-like conditions (1.76 A, -180 V): [F07] Table 7.7 (centreline), rates [P97] Figs. 5 and 7.",
+    "time_kh": 8.2,
+    "pit_fraction": 0.452,
+    "groove_fraction": 0.082,
+    "pit_rate_um_per_khr": 25.5,
+    "bridge_rate_um_per_khr": 5.4,
+    "groove_width_um": [500, 600]
+  },
+  "ffx_F07": {
+    "_note": "Farnell's ffx 3D simulation of the same geometry (centreline aperture), [F07] Fig. 7.19 (digitised) and Table 7.7",
+    "elt_time_kh": [4.69, 10.45],
+    "elt_pit_fraction": [0.20, 0.47],
+    "elt_groove_fraction": [0.13, 0.20],
+    "ldt_pit_fraction": 0.500,
+    "ldt_groove_fraction": 0.286
+  }
+}

@@ -35,7 +35,7 @@ public:
 
 private:
     void emitElectrons(ParticleArray& electrons, int count, int ix, int iy, int iz,
-                       const Grid3D& grid, const SimParams& params);
+                       const Grid3D& grid, const SimParams& params, double weight);
     int sampleCount(double yield);
 
     std::mt19937 rng_;

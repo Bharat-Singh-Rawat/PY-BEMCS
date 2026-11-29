@@ -25,10 +25,11 @@ void ThermalSolver3D::advance(Grid3D& grid, const ParticleManager::HitInfo& hits
 
     // Energy deposited by ion impacts this step.
     heat_.assign(grid.totalCells, 0.0);
-    const double eScale = Q_E * params.macroWeight * params.accelFactor;
+    const double eScale = Q_E * params.accelFactor;
     for (size_t h = 0; h < hits.hitIndices.size(); h++) {
         size_t id = grid.idx(hits.hitIx[h], hits.hitIy[h], hits.hitIz[h]);
-        heat_[id] += hits.hitEnergies_eV[h] * eScale;
+        const double W = h < hits.hitWeight.size() ? hits.hitWeight[h] : params.macroWeight;
+        heat_[id] += hits.hitEnergies_eV[h] * eScale * W;
     }
     (void)mass;
 
