@@ -186,7 +186,7 @@ endif()
 # prefix (e.g. a conda env's Library/bin) next to the executable, so the
 # install tree can be packaged as-is (packaging/windows/pybemcs3d.iss).
 if(WIN32 AND NOT CMAKE_VERSION VERSION_LESS 3.21)
-    install(TARGETS ${PROJECT_NAME} RUNTIME DESTINATION bin RUNTIME_DEPENDENCY_SET bemcs_deps)
+    install(TARGETS ${PROJECT_NAME} RUNTIME_DEPENDENCY_SET bemcs_deps RUNTIME DESTINATION bin)
     set(_dep_dirs)
     foreach(_p IN LISTS CMAKE_PREFIX_PATH)
         list(APPEND _dep_dirs "${_p}/Library/bin" "${_p}/bin")

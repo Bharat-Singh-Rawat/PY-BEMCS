@@ -42,9 +42,16 @@ export APPIMAGE_EXTRACT_AND_RUN=1          # no FUSE needed (CI)
 export LDAI_OUTPUT="$out/PYBEMCS-3D_v${version}-linux-x86_64.AppImage"
 export VERSION="$version"
 cd "$out"
+# Pass 1: bundle the binary, its libraries and the Qt plugins
 "$out/tools/linuxdeploy-x86_64.AppImage" --appdir "$app" \
     --desktop-file "$app/usr/share/applications/pybemcs3d.desktop" \
     --icon-file "$app/usr/share/icons/hicolor/256x256/apps/pybemcs3d.png" \
     --library "$env/lib/libstdc++.so.6" --library "$env/lib/libgomp.so.1" \
-    --plugin qt --output appimage
+    --library "$env/lib/libxcb-cursor.so.0" \
+    --plugin qt
+# conda-forge's Qt reads qt6.conf, not the qt.conf written by the Qt plugin;
+# without it the platform plugins (xcb) are not found
+cp "$app/usr/bin/qt.conf" "$app/usr/bin/qt6.conf"
+# Pass 2: package
+"$out/tools/linuxdeploy-x86_64.AppImage" --appdir "$app" --output appimage
 echo "AppImage: $LDAI_OUTPUT"

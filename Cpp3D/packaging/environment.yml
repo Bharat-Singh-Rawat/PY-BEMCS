@@ -12,3 +12,4 @@ dependencies:
   - vtk
   - occt
   - eigen
+  - xcb-util-cursor   # needed by Qt's xcb plugin (bundled into the AppImage)
