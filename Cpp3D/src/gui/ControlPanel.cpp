@@ -1,6 +1,11 @@
 #include "gui/ControlPanel.h"
+#include <cmath>
 #include <QScrollArea>
 #include <QHBoxLayout>
+#include <QButtonGroup>
+#include <QFrame>
+#include <QRegularExpression>
+#include <QStyle>
 
 namespace BEMCS {
 
@@ -71,7 +76,8 @@ void ControlPanel::removeGridUI() {
 void ControlPanel::setupUI() {
     auto scrollArea = new QScrollArea();
     scrollArea->setWidgetResizable(true);
-    scrollArea->setFixedWidth(380);
+    scrollArea->setFixedWidth(372);
+    scrollArea->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
 
     auto panel = new QWidget();
     auto mainLay = new QVBoxLayout(panel);
@@ -132,8 +138,39 @@ void ControlPanel::setupUI() {
     mainLay->addLayout(row);
     row = createSpinRow("Accel. Factor:", spinAccel_, 1, 1e16, 1, 1e12, 0);
     mainLay->addLayout(row);
-    row = createSpinRow("Cell Fail Thresh:", spinThresh_, 0.1, 1e5, 10000, 0.1, 1);
+    row = createSpinRow("Cell Fail Thresh:", spinThresh_, 0.01, 10, 1.0, 0.1, 2);
+    spinThresh_->setToolTip("A cell is removed once this fraction of its atoms\n"
+                            "has been sputtered away (1.0 = whole voxel).");
     mainLay->addLayout(row);
+
+    // Surface physics models (core/Materials.h, SputteringModel, SecondaryEmission)
+    auto comboRow = [&](const QString& label, QComboBox*& combo, const QStringList& items,
+                        const QString& tip) {
+        auto r = new QHBoxLayout();
+        r->addWidget(new QLabel(label));
+        combo = new QComboBox();
+        combo->addItems(items);
+        combo->setToolTip(tip);
+        r->addWidget(combo, 1);
+        mainLay->addLayout(r);
+    };
+    comboRow("Grid Material:", comboMaterial_, {"Molybdenum", "Graphite", "Titanium"},
+             "Sets the sputter constants, atom density, electron emission\n"
+             "and thermal properties of the grids.");
+    comboRow("Sputter Yield:", comboSputterYield_,
+             {"Eckstein (Xe fit, Yim 2017)", "Yamamura-Tawara 1996", "Legacy fit"},
+             "Energy dependence at normal incidence.\n"
+             "Eckstein: fitted to measured Xe data down to ~15 eV (recommended).\n"
+             "Yamamura-Tawara: analytic; threshold 47 eV for Xe-Mo.\n"
+             "Legacy: 1.05e-4 (E - 30)^1.5, the original Xe-Mo fit.");
+    comboRow("Sputter Angle:", comboSputterAngle_,
+             {"Wei (Xe fit, Yim 2017)", "Yamamura (Xe-Mo, 30 keV fit)", "None (normal)"},
+             "Incidence-angle dependence; the angle is taken from the\n"
+             "local surface normal at each impact.");
+    comboRow("Secondary e-:", comboSEE_, {"Analytic", "Constant (0.02)"},
+             "Analytic: measured/Baragiola ion-induced yield, Vaughan\n"
+             "electron-induced yield, Chung-Everhart energies.\n"
+             "Constant: 2% per ion impact, 2 eV electrons (original).");
 
     mainLay->addSpacing(10);
 
@@ -171,12 +208,11 @@ void ControlPanel::setupUI() {
     comboDimScale_ = new QComboBox();
     comboDimScale_->addItems({"1x (Physical)", "10x (Resolve Debye)", "100x (Fine Debye)"});
     comboDimScale_->setToolTip(
-        "Self-similar PIC scaling to make the Debye length resolvable.\n"
-        "10x:  divide all lengths and voltages by 10; plasma density * 100;\n"
-        "      timestep / 10. Preserves E-field on particles.\n"
-        "100x: same with factor 100.\n"
-        "Affects domain, cells, grid optics, neutralizer, voltages, dt,\n"
-        "and plasma/neutral densities (temperatures stay physical).");
+        "Self-similar PIC scaling (shrink the problem by s).\n"
+        "Lengths, voltages and temperatures / s; plasma and neutral\n"
+        "densities * s; timestep / sqrt(s). E-field, perveance, Debye\n"
+        "length / feature size and CEX collisionality are preserved.\n"
+        "Sputter, SEE and CEX cross-sections use the physical energy.");
     scaleRow->addWidget(lblScale);
     scaleRow->addWidget(comboDimScale_);
     mainLay->addLayout(scaleRow);
@@ -208,31 +244,28 @@ void ControlPanel::setupUI() {
     mainLay->addSpacing(15);
 
     // ── CONTROL BUTTONS ────────────────────────────────────────────────
-    auto btnBuild = new QPushButton("1. BUILD DOMAIN");
-    btnBuild->setStyleSheet("QPushButton { background-color: #2196F3; color: white; "
-                            "font-weight: bold; padding: 8px; }");
+    mainLay->addWidget(new QLabel("<b>RUN</b>"));
+    auto runRow = new QHBoxLayout();
+    auto btnBuild = new QPushButton("Build Domain");
+    btnBuild->setToolTip("Build the 3D grid and solve the initial field");
     connect(btnBuild, &QPushButton::clicked, this, &ControlPanel::buildDomainRequested);
-    mainLay->addWidget(btnBuild);
+    runRow->addWidget(btnBuild);
 
-    btnStartStop_ = new QPushButton("2. START SIMULATION");
-    btnStartStop_->setStyleSheet("QPushButton { background-color: #4CAF50; color: white; "
-                                  "font-weight: bold; padding: 8px; }");
+    btnStartStop_ = new QPushButton("Start");
+    btnStartStop_->setObjectName("primary");
+    btnStartStop_->setToolTip("Start or pause the simulation");
     connect(btnStartStop_, &QPushButton::clicked, [this]() {
-        isRunning_ = !isRunning_;
-        btnStartStop_->setText(isRunning_ ? "STOP SIMULATION" : "2. START SIMULATION");
-        btnStartStop_->setStyleSheet(isRunning_
-            ? "QPushButton { background-color: #f44336; color: white; font-weight: bold; padding: 8px; }"
-            : "QPushButton { background-color: #4CAF50; color: white; font-weight: bold; padding: 8px; }");
+        setRunning(!isRunning_);
         emit startStopToggled(isRunning_);
     });
-    mainLay->addWidget(btnStartStop_);
+    runRow->addWidget(btnStartStop_);
+    mainLay->addLayout(runRow);
 
-    auto btnImport = new QPushButton("Import STEP Geometry...");
-    btnImport->setStyleSheet("QPushButton { background-color: #FF9800; color: white; padding: 6px; }");
+    auto btnImport = new QPushButton("Import STEP Geometry…");
     connect(btnImport, &QPushButton::clicked, this, &ControlPanel::importGeometryRequested);
     mainLay->addWidget(btnImport);
 
-    auto btnMesh = new QPushButton("Meshing Options...");
+    auto btnMesh = new QPushButton("Meshing Options…");
     connect(btnMesh, &QPushButton::clicked, this, &ControlPanel::meshSettingsRequested);
     mainLay->addWidget(btnMesh);
 
@@ -250,10 +283,19 @@ void ControlPanel::setupUI() {
     // ── VIEW CONTROLS ──────────────────────────────────────────────────
     mainLay->addWidget(new QLabel("<b>VIEW CONTROLS</b>"));
 
+    // Segmented control: Front (XY) / Side (XZ) / 3D (iso)
     auto viewRow = new QHBoxLayout();
-    auto btnXY = new QPushButton("XY");
-    auto btnXZ = new QPushButton("XZ");
-    auto btnIso = new QPushButton("ISO");
+    viewRow->setSpacing(2);
+    auto btnXY = new QPushButton("Front");
+    auto btnXZ = new QPushButton("Side");
+    auto btnIso = new QPushButton("3D");
+    auto viewGroup = new QButtonGroup(this);
+    for (auto* b : {btnXY, btnXZ, btnIso}) {
+        b->setObjectName("segment");
+        b->setCheckable(true);
+        viewGroup->addButton(b);
+    }
+    btnIso->setChecked(true);
     connect(btnXY, &QPushButton::clicked, this, &ControlPanel::viewXYRequested);
     connect(btnXZ, &QPushButton::clicked, this, &ControlPanel::viewXZRequested);
     connect(btnIso, &QPushButton::clicked, this, &ControlPanel::viewIsoRequested);
@@ -284,6 +326,7 @@ void ControlPanel::setupUI() {
     sliceRow->addWidget(new QLabel("Slice:"));
     auto comboSlice = new QComboBox();
     comboSlice->addItems({"XY (Z-slice)", "XZ (Y-slice)", "YZ (X-slice)"});
+    comboSlice->setCurrentIndex(1);   // along the beam axis
     connect(comboSlice, QOverload<int>::of(&QComboBox::currentIndexChanged),
             this, &ControlPanel::slicePlaneChanged);
     sliceRow->addWidget(comboSlice);
@@ -331,11 +374,72 @@ void ControlPanel::setupUI() {
 
     mainLay->addStretch();
 
+    groupIntoCards(mainLay);
+    mainLay->setContentsMargins(12, 4, 12, 12);
+    mainLay->setSpacing(4);
+
     scrollArea->setWidget(panel);
 
     auto outerLay = new QVBoxLayout(this);
     outerLay->setContentsMargins(0, 0, 0, 0);
     outerLay->addWidget(scrollArea);
+}
+
+// Re-flow the flat column of widgets into macOS-style cards: every
+// "<b>N. TITLE</b>" header label becomes a small grey title, and the widgets
+// and rows that follow it (up to the next header) move into a white rounded
+// QFrame#card. Spacer items between sections are dropped.
+void ControlPanel::groupIntoCards(QVBoxLayout* lay) {
+    std::vector<QLayoutItem*> items;
+    while (lay->count() > 0) items.push_back(lay->takeAt(0));
+
+    auto prettyTitle = [](QString t) {
+        t.remove(QRegularExpression("<[^>]*>"));
+        t.remove(QRegularExpression("^\\s*\\d+\\.\\s*"));
+        QStringList words = t.toLower().split(' ', Qt::SkipEmptyParts);
+        for (auto& w : words) {
+            if (w == "&" || w == "rf" || w == "3d") { w = w.toUpper(); continue; }
+            w[0] = w[0].toUpper();
+            int dash = w.indexOf('-');
+            if (dash >= 0 && dash + 1 < w.size()) w[dash + 1] = w[dash + 1].toUpper();
+        }
+        return words.join(' ');
+    };
+
+    QVBoxLayout* cardLay = nullptr;
+    for (QLayoutItem* it : items) {
+        auto* lbl = it->widget() ? qobject_cast<QLabel*>(it->widget()) : nullptr;
+        if (lbl && lbl->text().startsWith("<b>")) {
+            lbl->setText(prettyTitle(lbl->text()));
+            lbl->setObjectName("cardTitle");
+            lay->addWidget(lbl);
+            delete it;
+            auto* card = new QFrame();
+            card->setObjectName("card");
+            cardLay = new QVBoxLayout(card);
+            cardLay->setContentsMargins(12, 10, 12, 10);
+            cardLay->setSpacing(6);
+            lay->addWidget(card);
+            continue;
+        }
+        if (it->spacerItem() && it->spacerItem()->expandingDirections() == 0) {
+            delete it;               // fixed spacing between old sections
+            continue;
+        }
+        // addItem() would not reparent widgets into the card; addWidget()
+        // and addLayout() do.
+        QLayout* target = (cardLay && !it->spacerItem()) ? static_cast<QLayout*>(cardLay) : lay;
+        auto* box = static_cast<QBoxLayout*>(target);
+        if (QWidget* w = it->widget()) {
+            box->addWidget(w);
+            delete it;
+        } else if (QLayout* l = it->layout()) {
+            l->setParent(nullptr);
+            box->addLayout(l);
+        } else {
+            target->addItem(it);
+        }
+    }
 }
 
 SimParams ControlPanel::getParams() const {
@@ -380,6 +484,12 @@ SimParams ControlPanel::getParams() const {
     p.dz = spinDx_->value();
 
     // Sim mode
+    p.gridMaterial = static_cast<GridMaterialId>(comboMaterial_->currentIndex());
+    p.sputterYield = static_cast<SimParams::SputterYield>(comboSputterYield_->currentIndex());
+    p.sputterAngular = static_cast<SimParams::SputterAngular>(comboSputterAngle_->currentIndex());
+    p.seeModel = comboSEE_->currentIndex() == 0 ? SimParams::SEEModel::Analytic
+                                                : SimParams::SEEModel::Constant;
+
     int modeIdx = comboSimMode_->currentIndex();
     p.simMode = (modeIdx == 0) ? SimParams::Both
               : (modeIdx == 1) ? SimParams::Thermal
@@ -388,10 +498,13 @@ SimParams ControlPanel::getParams() const {
     p.dt = spinDt_->value() * 1e-9; // convert ns → s
 
     // ── Dimensional scaling for Debye-length resolution ─────────────────
-    // Self-similar PIC scaling: divide all lengths by s, divide all potentials
-    // by s to preserve E = -∇V on particles, divide dt by s for CFL, and
-    // multiply plasma/neutral densities by s² so λ_D ∝ 1/sqrt(n) also shrinks
-    // with the geometry. Temperatures stay at their physical values.
+    // Self-similar electrostatic PIC scaling by s: L -> L/s, V -> V/s keeps
+    // E = -grad V. Poisson then needs rho -> s*rho (n -> s*n); the Debye
+    // length sqrt(eps0 Te / n e^2) shrinks by s only if Te -> Te/s as well.
+    // Energies scale as 1/s, so speeds as 1/sqrt(s) and times (L/v) as
+    // 1/sqrt(s). Neutral density -> s*n keeps the CEX mean free path / L
+    // fixed. Material models (sputter, SEE, CEX cross-section) are evaluated
+    // at the physical energy E*s.
     double s = 1.0;
     if (comboDimScale_->currentIndex() == 1) s = 10.0;
     else if (comboDimScale_->currentIndex() == 2) s = 100.0;
@@ -400,7 +513,6 @@ SimParams ControlPanel::getParams() const {
 
     if (s != 1.0) {
         const double invS = 1.0 / s;
-        const double s2   = s * s;
 
         // Domain & cells
         p.Lx *= invS; p.Ly *= invS; p.Lz *= invS;
@@ -421,20 +533,37 @@ SimParams ControlPanel::getParams() const {
         // Other potentials
         p.plasmaOffset_V *= invS;
         p.rfAmplitudeV   *= invS;
+        p.downstreamV_V  *= invS;
+
+        // Temperatures (energies)
+        p.electronTemp_eV  *= invS;
+        p.ionTemp_eV       *= invS;
+        p.neutralTemp_K    *= invS;
+        p.neutElectronTemp *= invS;
 
         // Neutralizer position and radius
         p.neutX_mm *= invS;
         p.neutR_mm *= invS;
 
-        // Densities: λ_D ∝ 1/sqrt(n), so n × s² scales λ_D by 1/s
-        p.plasmaDensity  *= s2;
-        p.neutralDensity *= s2;
+        // Densities
+        p.plasmaDensity  *= s;
+        p.neutralDensity *= s;
 
-        // CFL: smaller cells need proportionally smaller dt
-        p.dt *= invS;
+        // Time: speeds scale as 1/sqrt(s), lengths as 1/s
+        p.dt /= std::sqrt(s);
+        // RF: keep the number of RF periods per transit time
+        p.rfFreqMHz *= std::sqrt(s);
     }
 
     return p;
+}
+
+void ControlPanel::setRunning(bool running) {
+    isRunning_ = running;
+    btnStartStop_->setText(isRunning_ ? "Pause" : "Start");
+    btnStartStop_->setProperty("role", isRunning_ ? "destructive" : "");
+    btnStartStop_->style()->unpolish(btnStartStop_);
+    btnStartStop_->style()->polish(btnStartStop_);
 }
 
 int ControlPanel::stepsPerFrame() const {

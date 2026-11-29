@@ -26,6 +26,10 @@ public:
     SimParams getParams() const;
     int stepsPerFrame() const;
 
+    // Set the Start/Pause button state without emitting startStopToggled
+    // (e.g. when a start is refused or the run is stopped by the app).
+    void setRunning(bool running);
+
     // Update diagnostics display
     void updateDiagnostics(int iteration, int ionCount, int electronCount,
                            double divergence, double saddlePot,
@@ -54,6 +58,7 @@ signals:
 
 private:
     void setupUI();
+    void groupIntoCards(QVBoxLayout* lay);
     QHBoxLayout* createSpinRow(const QString& label, QDoubleSpinBox*& spin,
                                 double min, double max, double val,
                                 double step, int decimals);
@@ -104,6 +109,10 @@ private:
 
     // Simulation mode
     QComboBox* comboSimMode_;
+    QComboBox* comboMaterial_;
+    QComboBox* comboSputterYield_;
+    QComboBox* comboSputterAngle_;
+    QComboBox* comboSEE_;
 
     // Diagnostics labels
     QLabel* lblIteration_;

@@ -1,0 +1,24 @@
+# Aston (1977), "Ion Beam Divergence Characteristics of Two-Grid Accelerator Systems",
+# in Wilbur, Mercury Ion Thruster Research - 1977, NASA CR-135317, Appendix I.
+# Two grids, d_s=2.06 mm, d_a/d_s=0.642, t_s/d_s=0.185, t_a/d_s=0.370, l_g/d_s=0.494,
+# V_T=1100 V, R=0.7. alpha = half-angle containing 95% of beam current.
+# NPPH in nA/V^1.5 per hole; for Xe it is argon-equivalent (x sqrt(M/M_Ar)), as in the report.
+gas,VD_V,NPPH_ArEq_nA,alpha_deg
+Xe,32,0.631,20.6
+Xe,32,1.260,17.5
+Xe,32,1.891,13.3
+Xe,32,2.522,11.7
+Xe,32,3.132,12.5
+Xe,32,3.401,12.9
+Xe,40,0.631,19.9
+Xe,40,1.260,17.0
+Xe,40,1.891,12.5
+Xe,40,2.522,10.9
+Xe,40,3.132,11.9
+Xe,40,3.360,12.3
+Xe,50,0.631,19.1
+Xe,50,1.260,16.4
+Xe,50,1.891,11.8
+Xe,50,2.522,10.0
+Xe,50,3.132,11.2
+Xe,50,3.245,11.5

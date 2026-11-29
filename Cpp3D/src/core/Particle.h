@@ -1,5 +1,6 @@
 #pragma once
 #include "Vec3.h"
+#include "Materials.h"
 #include <vector>
 #include <cstdint>
 
@@ -19,19 +20,20 @@ enum class Species : uint8_t {
 // Structure-of-Arrays (SoA) particle storage for cache-friendly access
 // ============================================================================
 struct ParticleArray {
-    std::vector<double> x, y, z;       // Position [m] (in mesh coords: mm)
+    std::vector<double> x, y, z;       // Position [mm] (mesh coordinates)
     std::vector<double> vx, vy, vz;    // Velocity [m/s]
     std::vector<Species> species;       // Particle type
     std::vector<double>  weight;        // Macro-particle weight
-    std::vector<bool>    alive;         // Active flag
+    std::vector<uint8_t> alive;         // Active flag (uint8_t, not vector<bool>: safe for parallel writes)
     size_t count = 0;                   // Number of active particles
     size_t capacity = 0;
 
+    // Pre-allocate storage. Only grows the vectors' allocation; `capacity`
+    // tracks the *size* of the vectors, which add() relies on for indexing.
     void reserve(size_t n) {
         x.reserve(n); y.reserve(n); z.reserve(n);
         vx.reserve(n); vy.reserve(n); vz.reserve(n);
         species.reserve(n); weight.reserve(n); alive.reserve(n);
-        capacity = n;
     }
 
     void resize(size_t n) {
@@ -39,10 +41,7 @@ struct ParticleArray {
         vx.resize(n, 0.0); vy.resize(n, 0.0); vz.resize(n, 0.0);
         species.resize(n, Species::Ion);
         weight.resize(n, 1.0);
-        // Preserve alive status of existing particles; only new slots get false
-        size_t oldSize = alive.size();
-        alive.resize(n);
-        for (size_t i = oldSize; i < n; i++) alive[i] = false;
+        alive.resize(n, 0);  // existing entries preserved, new slots dead
         capacity = n;
     }
 
@@ -59,7 +58,7 @@ struct ParticleArray {
         vx[idx] = pvx; vy[idx] = pvy; vz[idx] = pvz;
         species[idx] = sp;
         weight[idx] = w;
-        alive[idx] = true;
+        alive[idx] = 1;
         count++;
         return idx;
     }
@@ -74,7 +73,7 @@ struct ParticleArray {
                     vx[writeIdx] = vx[i]; vy[writeIdx] = vy[i]; vz[writeIdx] = vz[i];
                     species[writeIdx] = species[i];
                     weight[writeIdx] = weight[i];
-                    alive[writeIdx] = true;
+                    alive[writeIdx] = 1;
                 }
                 writeIdx++;
             }
@@ -109,6 +108,16 @@ struct SimParams {
     double ionTemp_eV       = 2.0;
     double neutralTemp_K    = 300.0;
     double neutralDensity   = 1e20;   // [m^-3]
+    // Neutral density downstream of the last grid [m^-3]; < 0 = same as
+    // neutralDensity. Neutrals escape through the grids, so the density
+    // in the gap is typically ~10x the downstream value (NSTAR: ~9e18 in
+    // the gap, ~7.5e17 just downstream; Goebel & Katz 2008, Wirz 2008).
+    double neutralDensityDownstream = -1.0;
+    // Split every new CEX ion into this many ions of 1/cexSplit the weight,
+    // with independent thermal velocities. Charge and expected erosion are
+    // unchanged; the CEX population (which drives accel-grid erosion) gets
+    // cexSplit times more samples.
+    int    cexSplit = 1;
 
     // Domain (mm)
     double Lx = 3.0, Ly = 3.0, Lz = 10.0;
@@ -125,7 +134,26 @@ struct SimParams {
 
     // Acceleration / erosion
     double accelFactor      = 1.0;
-    double cellFailThreshold = 10000.0;
+    // A cell is removed once the sputtered atoms reach this fraction of the
+    // atoms it contains (1.0 = the whole voxel has been sputtered away).
+    // grid.damage stores the same dimensionless fraction.
+    double cellFailThreshold = 1.0;
+
+    // Grid material: sputter constants, atom density, electron emission
+    // and thermal properties (core/Materials.h).
+    GridMaterialId gridMaterial = GridMaterialId::Molybdenum;
+
+    // Sputter yield vs energy at normal incidence:
+    //  EcksteinFit    - Eckstein formula with the xenon fits of Yim (2017),
+    //                   fitted to measured data down to ~15 eV (default)
+    //  YamamuraTawara - analytic Yamamura-Tawara (1996), any ion/target
+    //  Legacy         - 1.05e-4 (E - 30)^1.5, the original Xe-Mo fit
+    enum class SputterYield { EcksteinFit, YamamuraTawara, Legacy };
+    SputterYield sputterYield = SputterYield::EcksteinFit;
+    // Incidence-angle dependence: Wei form with Yim (2017) xenon fits
+    // (default), Yamamura with the 30 keV Xe-Mo fit, or none.
+    enum class SputterAngular { Wei, Yamamura, None };
+    SputterAngular sputterAngular = SputterAngular::Wei;
     double macroWeight      = 3e5;
 
     // RF co-extraction
@@ -143,6 +171,62 @@ struct SimParams {
     // Advanced
     double plasmaOffset_V  = 20.0;
     double dt              = 1e-9;   // Timestep [s]
+
+    // Downstream (z = Lz) potential boundary. false: Dirichlet at
+    // downstreamV_V (a neutralised plume at fixed potential). true: Neumann
+    // (zero normal field). The x/y side faces are always symmetry planes
+    // (Neumann for the field, specular reflection for particles), because the
+    // domain models one aperture of a periodic grid array.
+    bool   downstreamNeumann = false;
+    double downstreamV_V     = 0.0;
+
+    // Secondary electron emission (core/SecondaryEmission.h):
+    //  Analytic - ion-induced: measured potential-emission yield of the
+    //             material (Hagstrum 1956) or Baragiola's formula, plus
+    //             optional kinetic emission; electron-induced: Vaughan model;
+    //             emitted energies: Chung-Everhart
+    //  Constant - fixed ion-induced yield seeYield, no electron-induced SEE
+    enum class SEEModel { Analytic, Constant };
+    SEEModel seeModel = SEEModel::Analytic;
+    double seeYield        = 0.02;    // Constant model only
+    // Ion kinetic emission gamma_k = a (v - v_th), a = 0.5e-5 s/m,
+    // v_th = 3e4 m/s (heavy ions on metals, Assink 2026; no Xe-Mo data).
+    // Off by default: CEX ions hitting the accel grid are below v_th.
+    bool   seeKinetic       = false;
+    bool   seeFromElectrons = true;   // Vaughan electron-induced SEE
+
+    // Total hemispherical emissivity of the grid material (Mo ~0.1-0.3).
+    double emissivity      = 0.2;
+
+    // RNG seed for injection/collisions. 0 = non-deterministic.
+    unsigned rngSeed       = 0;
+
+    // Downstream (plume) Boltzmann electrons, n = n_inf exp((V - V_inf)/Te_inf),
+    // applied downstream of the last grid's exit face. They neutralise the
+    // beam the way the plume/neutraliser plasma does in a real thruster.
+    // n_inf <= 0: set automatically every step to the mean beam-ion density
+    // over the last 10% of the domain.
+    bool   plumeElectrons     = true;
+    double plumeTe_eV         = 2.0;
+    double plumeV_V           = 0.0;
+    double plumeDensity       = -1.0;   // [m^-3]; <= 0 = automatic
+    // Floating plume (use with downstreamNeumann, where nothing pins the
+    // plume potential): n_inf and V_inf are set every step by global charge
+    // balance, total Boltzmann electron charge downstream of the last grid
+    // = total ion charge there. The beam is fully compensated, as with a
+    // neutraliser, and the plume potential floats self-consistently.
+    bool   plumeFloating      = false;
+
+    // Inject source ions over the whole upstream cross-section (the plasma
+    // fills the discharge chamber; ions that hit the screen grid are lost)
+    // instead of only inside the screen aperture.
+    bool   injectFullCrossSection = false;
+    // Emitter rectangle [mm, domain coordinates]: when set, ions are
+    // injected uniformly over [injectX0,injectX1] x [injectY0,injectY1]
+    // instead of the aperture disc or the full cross-section (e.g. an
+    // emitter surface picked in the CAD import dialog).
+    bool   injectBox = false;
+    double injectX0 = 0.0, injectX1 = 0.0, injectY0 = 0.0, injectY1 = 0.0;
 
     // Simulation mode
     enum Mode { Both, Thermal, Erosion };

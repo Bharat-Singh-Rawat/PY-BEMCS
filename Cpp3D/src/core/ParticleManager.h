@@ -12,6 +12,9 @@ class ParticleManager {
 public:
     ParticleManager();
 
+    // Re-seed the RNG (0 = non-deterministic seed).
+    void seed(unsigned s);
+
     // Inject beam ions from the plasma source (left boundary)
     void injectIons(ParticleArray& ions, const Grid3D& grid,
                     const SimParams& params);
@@ -34,10 +37,22 @@ public:
         std::vector<size_t> hitIndices;
         std::vector<double> hitEnergies_eV;
         std::vector<int> hitIx, hitIy, hitIz;  // Grid cell of impact
+        // Velocity at impact [m/s], in the frame of the impact point (the
+        // components are mirrored if the path crossed a symmetry wall)
+        std::vector<double> hitVx, hitVy, hitVz;
+        std::vector<Species> hitSpecies;
+        std::vector<double> hitWeight;          // macro weight of the particle
     };
 
+    // Apply boundary conditions after a push and remove lost particles:
+    //  - x/y faces: specular reflection (symmetry planes of the aperture array)
+    //  - z faces: absorbed
+    //  - electrodes: the step's straight path from (x - v dt) to x is sampled
+    //    at <= dx/2 spacing, so fast particles cannot tunnel through thin
+    //    grids. The first solid node along the path is the impact cell.
+    // dt must be the step just used by the pusher [s].
     HitInfo removeDeadParticles(ParticleArray& particles, const Grid3D& grid,
-                                 double mass, bool trackHits = true);
+                                 double mass, double dt, bool trackHits = true);
 
 private:
     std::mt19937 rng_;

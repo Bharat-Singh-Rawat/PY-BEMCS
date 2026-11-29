@@ -14,7 +14,7 @@
   <a href="#-repository-overview">Repository Overview</a> •
   <a href="#-key-features--capabilities">Key Features</a> •
   <a href="#-numerical-controls--physics-validation">Physics Controls</a> •
-  <a href="#-py-bemcs-demos">Demos</a> •
+  <a href="#-py-bemcs-3d-demos">3D Demos</a> •
   <a href="#-installation--setup">Installation</a> •
   <a href="#-usage-workflows">Usage</a> •
   <a href="#-configuration-guide-configjson">Configuration</a> •
@@ -42,7 +42,8 @@ This repository includes a comprehensive multi-tier simulation ecosystem:
 - **MATLAB Beam Extraction Model EOL (`Matlab/TransientDigitalTwin.m`)**
   - MATLAB test model for accelerated life testing, sputter erosion, and structural failure of accelerator grids.
 - **C++ 3D PIC Framework (`Cpp3D/`)**
-  - Full 3D Particle-In-Cell simulation with Qt6 GUI, VTK visualization, and OpenCASCADE STEP CAD import (under active development; see [`Cpp3D/README.md`](Cpp3D/README.md)).
+  - Full 3D Particle-In-Cell simulation of beam extraction, charge exchange, sputter erosion and grid heating, with a macOS-style Qt6/VTK GUI and OpenCASCADE STEP CAD import.
+  - Validated against analytic tests and benchmarked against measured beamlet divergence (Aston 1977). See [`Cpp3D/README.md`](Cpp3D/README.md).
 
 ---
 
@@ -149,37 +150,69 @@ When generating the simulation domain (`build_domain`), the physics engine autom
 
 ---
 
-## 🎬 PY-BEMCS Demos
+## 🎬 PY-BEMCS 3D Demos
 
 <p align="center">
-  <i>Simulation demonstrating Xe+ beam extraction in a dual-grid ion optics system (Vscreen=1650V, Vaccel=-350V, n_plasma=1e16 m⁻³) without a neutralizer. Geometry and potential barriers dynamically evolve as primary and CEX ions erode the grids.</i>
+  <i>Full 3D beamlet extraction with charge-exchange sputter erosion (screen +1650 V, accel −350 V). Half-section cutaway: electrodes are coloured by sputter damage, and the downstream face of the accel grid wears into the pits-and-grooves pattern as CEX ions (magenta) strike it.</i>
 </p>
 
 <p align="center">
-  <video src="https://github.com/user-attachments/assets/0c6d243d-daea-444e-beed-82dcb215ad47" width="500px" autoplay loop muted playsinline>
-  </video>
+  <img src="Cpp3D/docs/media/sputter_erosion_3d.gif" alt="3D beam extraction with sputter erosion" width="720">
 </p>
 
----
+<table align="center">
+  <tr>
+    <td align="center" width="50%">
+      <img src="Cpp3D/docs/media/beam_extraction_side.gif" alt="Beamlet extraction, side cut" width="420"><br>
+      <i>Cut through the aperture: potential map with equipotentials; ions coloured by energy.</i>
+    </td>
+    <td align="center" width="50%">
+      <img src="Cpp3D/docs/media/beam_extraction_3d.gif" alt="Beamlet extraction, 3D view" width="420"><br>
+      <i>3D view of the beamlet forming and passing through both grids.</i>
+    </td>
+  </tr>
+</table>
+
+<p align="center"><sub>Full-quality video: <a href="Cpp3D/docs/media/sputter_erosion_3d.mp4"><code>sputter_erosion_3d.mp4</code></a></sub></p>
+
+### 🏗️ Real Thruster Geometry from CAD: ORIS Ion Source
 
 <p align="center">
-  <i>RF-based co-extraction of electrons and ions (m_e = m_Xe / 100).</i>
+  <img src="Cpp3D/docs/media/oris_beam_extraction.gif" alt="ORIS beam extraction from imported CAD" width="720">
 </p>
 
 <p align="center">
-  <video src="https://github.com/user-attachments/assets/ce1ca173-62e1-433d-aff4-9aaafdbe117a" width="500px" autoplay loop muted playsinline>
-  </video>
+  <i>The ORIS ion source grid set imported straight from its STEP assembly (2,161 apertures, 3.0 mm hexagonal pitch). An 8-aperture section is cut on the lattice mirror planes, voxelized and simulated: beamlets focus through the screen holes and cross over in the accel apertures (screen +1650 V, accel −350 V). See the <a href="Cpp3D/README.md#cad-import-example-oris-ion-source-command-line">CAD import example</a>.</i>
 </p>
 
----
+### ⚡ Space-Charge Neutralization
 
 <p align="center">
-  <i>Space charge neutralization of an ion beam (Vs=800V, Va=-600V) under various electron injection rates.</i>
+  <img src="Cpp3D/docs/media/neutralization_3d.gif" alt="Beam with and without space-charge neutralization (3D)" width="720">
 </p>
 
 <p align="center">
-  <video src="https://github.com/user-attachments/assets/f541d3a0-647e-4827-9dda-5e4ce4f7e235" width="500px" autoplay loop muted playsinline>
-  </video>
+  <i>Same beamlet without (top) and with (bottom) neutralizing electrons (green: the plume electron cloud, sampled from its Boltzmann density). Uncompensated, the beam charges the drift region by about 200 V, slows down and blows up (divergence 17.8°). With electrons the potential stays flat and the beam stays narrow (14.7°, 22% smaller radius). <a href="Cpp3D/docs/media/neutralization_3d.mp4">MP4</a>.</i>
+</p>
+
+### 📈 Validated Against Measurements
+
+<p align="center">
+  <img src="Cpp3D/benchmarks/results/divergence_vs_perveance.png" alt="Divergence vs perveance benchmark" width="640">
+</p>
+
+<p align="center">
+  <i>Beamlet divergence vs normalized perveance, compared with the two-grid xenon measurements of Aston (1977, NASA CR-135317). The 3D code matches the low-perveance divergence within the ±1° measurement accuracy, the optimum perveance and the perveance limit with the onset of direct impingement. See <a href="Cpp3D/benchmarks/README.md"><code>Cpp3D/benchmarks/README.md</code></a>.</i>
+</p>
+
+### 🖥️ Interactive 3D GUI
+
+<p align="center">
+  <img src="Cpp3D/docs/media/gui_macos_style.png" alt="PY-BEMCS 3D GUI" width="860">
+</p>
+
+<p align="center">
+  <i>Qt6 + VTK desktop app: smooth lit electrodes, particle splats, field slices with contours, animated camera presets, live erosion and thermal maps. Build instructions in <a href="Cpp3D/README.md"><code>Cpp3D/README.md</code></a>.</i>
 </p>
 
 ---
@@ -374,7 +407,7 @@ If you use this software in your research, please cite:
   year         = {2026},
   publisher    = {GitHub},
   journal      = {GitHub repository},
-  howpublished = {\url{https://github.com/nickmagrin-pixel/PY-BEMCS}},
+  howpublished = {\url{https://github.com/Bharat-Singh-Rawat/PY-BEMCS}},
 }
 ```
 

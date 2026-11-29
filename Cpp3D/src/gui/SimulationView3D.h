@@ -13,11 +13,13 @@
 #include <vtkScalarBarActor.h>
 #include <vtkLookupTable.h>
 #include <vtkPlane.h>
+#include <vtkObject.h>
 #else
 #include <QOpenGLWidget>
 #endif
 
 #include <QWidget>
+#include <QTimer>
 
 namespace BEMCS {
 
@@ -34,52 +36,84 @@ namespace BEMCS {
 
 #ifdef USE_VTK
 
+
+
 class SimulationView3D : public QVTKOpenGLNativeWidget {
     Q_OBJECT
 public:
     explicit SimulationView3D(QWidget* parent = nullptr);
 
-    // Update visualization from current sim state
+    // Update visualization from current sim state (the simulator must
+    // outlive the view; it is kept to redraw when display options change).
     void updateFromSimulator(const Simulator3D& sim, const SimParams& params);
 
-    // View controls
+    // Camera presets (animated)
     void resetCamera();
-    void setViewXY();  // Top view
-    void setViewXZ();  // Side view
-    void setViewIso(); // Isometric
+    void setViewXY();  // looking down the beam axis
+    void setViewXZ();  // side view, beam left -> right
+    void setViewIso(); // 3D view
 
-    // Display toggles
-    void setShowParticles(bool show) { showParticles_ = show; }
-    void setShowPotential(bool show) { showPotential_ = show; }
-    void setShowTemperature(bool show) { showTemperature_ = show; }
-    void setShowDamage(bool show) { showDamage_ = show; }
-    void setShowGrid(bool show) { showGrid_ = show; }
+    // Display toggles (redraw immediately)
+    void setShowParticles(bool show) { showParticles_ = show; refresh(); }
+    void setShowPotential(bool show) { showPotential_ = show; refresh(); }
+    void setShowTemperature(bool show) { showTemperature_ = show; refresh(); }
+    void setShowDamage(bool show) { showDamage_ = show; refresh(); }
+    void setShowGrid(bool show) { showGrid_ = show; refresh(); }
 
     enum class SlicePlane { XY, XZ, YZ };
-    void setSlicePlane(SlicePlane plane) { slicePlane_ = plane; }
-    void setSlicePosition(double pos) { slicePos_ = pos; }
+    void setSlicePlane(SlicePlane plane) { slicePlane_ = plane; refresh(); }
+    void setSlicePosition(double pos) { slicePos_ = pos; refresh(); }
 
-    // Cut plane: clip geometry in half along an axis
-    void setCutPlaneEnabled(bool enabled) { cutPlaneEnabled_ = enabled; }
+    // Cut plane: show only the far half of the electrodes (capped section)
+    void setCutPlaneEnabled(bool enabled) { cutPlaneEnabled_ = enabled; geomDirty_ = true; refresh(); }
     enum class CutAxis { X, Y, Z };
-    void setCutAxis(CutAxis axis) { cutAxis_ = axis; }
+    void setCutAxis(CutAxis axis) { cutAxis_ = axis; geomDirty_ = true; refresh(); }
+
+    // Force the electrode surface to be rebuilt on the next update
+    // (call after a new domain is built).
+    void markGeometryDirty() { geomDirty_ = true; }
 
 private:
     void setupPipeline();
-    void buildSolidGridSurface(const Grid3D& grid);
+    void refresh();
+    void buildElectrodeSurface(const Grid3D& grid);
+    void colourElectrodes(const Grid3D& grid);
+    void updateParticles(const Simulator3D& sim);
+    void updateSlice(const Grid3D& grid);
+    void animateCameraTo(const double pos[3], const double focal[3], const double up[3]);
+
+    const Simulator3D* sim_ = nullptr;
+    SimParams params_;
 
     vtkSmartPointer<vtkRenderer> renderer_;
 
-    // Geometry actors
-    vtkSmartPointer<vtkActor> gridActor_;       // Internal grid surfaces
-    vtkSmartPointer<vtkActor> domainBoxActor_;  // Transparent domain bounding box
+    vtkSmartPointer<vtkActor> gridActor_;       // smoothed electrode surface
+    vtkSmartPointer<vtkPolyData> gridSurface_;
+    vtkSmartPointer<vtkActor> domainBoxActor_;
     vtkSmartPointer<vtkActor> particleActor_;
     vtkSmartPointer<vtkActor> sliceActor_;
+    vtkSmartPointer<vtkActor> contourActor_;
     vtkSmartPointer<vtkScalarBarActor> colorBar_;
     vtkSmartPointer<vtkLookupTable> lut_;
+    vtkSmartPointer<vtkLookupTable> damageLut_;
+    vtkSmartPointer<vtkObject> orientation_;    // vtkOrientationMarkerWidget
 
-    // Cut plane for geometry clipping
-    vtkSmartPointer<vtkPlane> cutPlane_;
+    // Geometry signature: rebuild the electrode surface only when it changes
+    bool geomDirty_ = true;
+    size_t geomSolidCount_ = 0;
+    int geomDims_[3] = {0, 0, 0};
+    bool cameraInitialised_ = false;
+
+    // Colour range smoothing for the slice (avoids frame-to-frame flicker)
+    double rangeLo_ = 0.0, rangeHi_ = 1.0;
+    bool rangeValid_ = false;
+    int rangeField_ = -1;
+
+    // Camera animation
+    QTimer* camTimer_ = nullptr;
+    int camStep_ = 0;
+    double camFrom_[3][3] = {};
+    double camTo_[3][3] = {};
 
     bool showParticles_ = true;
     bool showPotential_ = true;
@@ -89,7 +123,7 @@ private:
     bool cutPlaneEnabled_ = false;
     CutAxis cutAxis_ = CutAxis::X;
 
-    SlicePlane slicePlane_ = SlicePlane::XY;
+    SlicePlane slicePlane_ = SlicePlane::XZ;   // along the beam axis
     double slicePos_ = 0.5; // Normalized [0,1]
 };
 

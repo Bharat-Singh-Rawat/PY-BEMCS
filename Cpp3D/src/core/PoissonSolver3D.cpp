@@ -2,7 +2,6 @@
 #include "core/Constants.h"
 #include <cmath>
 #include <algorithm>
-#include <numeric>
 
 #ifdef _OPENMP
 #include <omp.h>
@@ -10,188 +9,245 @@
 
 namespace BEMCS {
 
-void PoissonSolver3D::applyLaplacian(const Grid3D& grid,
-                                      const std::vector<double>& x,
-                                      std::vector<double>& result) const {
-    const int nx = grid.nx, ny = grid.ny, nz = grid.nz;
-    const double invDx2 = 1.0 / ((grid.dx * 1e-3) * (grid.dx * 1e-3));
-    const double invDy2 = 1.0 / ((grid.dy * 1e-3) * (grid.dy * 1e-3));
-    const double invDz2 = 1.0 / ((grid.dz * 1e-3) * (grid.dz * 1e-3));
-    const double diag   = -2.0 * (invDx2 + invDy2 + invDz2);
+namespace {
+struct Coeffs {
+    double ax, ay, az;
+};
+inline Coeffs coeffs(const Grid3D& g) {
+    double hx = g.dx * 1e-3, hy = g.dy * 1e-3, hz = g.dz * 1e-3;
+    return {1.0 / (hx * hx), 1.0 / (hy * hy), 1.0 / (hz * hz)};
+}
+// Neighbour index along one axis with mirror (Neumann) reflection at faces.
+inline int lo(int i)        { return i > 0 ? i - 1 : i + 1; }
+inline int hi(int i, int n) { return i < n - 1 ? i + 1 : i - 1; }
+} // namespace
 
-    #pragma omp parallel for collapse(3) schedule(static)
+void PoissonSolver3D::applyOperator(const Grid3D& g, const std::vector<double>& c,
+                                     const std::vector<double>& x,
+                                     std::vector<double>& y) const {
+    const int nx = g.nx, ny = g.ny, nz = g.nz;
+    const Coeffs k = coeffs(g);
+    const double d0 = 2.0 * (k.ax + k.ay + k.az);
+
+    #pragma omp parallel for collapse(2) schedule(static)
     for (int iz = 0; iz < nz; iz++) {
         for (int iy = 0; iy < ny; iy++) {
             for (int ix = 0; ix < nx; ix++) {
-                size_t id = grid.idx(ix, iy, iz);
+                const size_t id = g.idx(ix, iy, iz);
+                if (g.isFixed(iz, id)) { y[id] = x[id]; continue; }
 
-                if (grid.isBound[id]) {
-                    // Boundary: identity
-                    result[id] = x[id];
-                } else if (!grid.isInterior[id]) {
-                    // Domain edge: Neumann (zero gradient)
-                    result[id] = x[id];
-                } else {
-                    // Interior: 7-point stencil Laplacian
-                    result[id] = diag * x[id]
-                        + invDx2 * (x[grid.idx(ix+1, iy, iz)] + x[grid.idx(ix-1, iy, iz)])
-                        + invDy2 * (x[grid.idx(ix, iy+1, iz)] + x[grid.idx(ix, iy-1, iz)])
-                        + invDz2 * (x[grid.idx(ix, iy, iz+1)] + x[grid.idx(ix, iy, iz-1)]);
-                }
+                auto val = [&](int jx, int jy, int jz) -> double {
+                    size_t j = g.idx(jx, jy, jz);
+                    return g.isFixed(jz, j) ? 0.0 : x[j];
+                };
+                double nb = k.ax * (val(lo(ix), iy, iz) + val(hi(ix, nx), iy, iz))
+                          + k.ay * (val(ix, lo(iy), iz) + val(ix, hi(iy, ny), iz))
+                          + k.az * (val(ix, iy, lo(iz)) + val(ix, iy, hi(iz, nz)));
+                double w = g.nodeVolumeFraction(ix, iy, iz);
+                y[id] = w * ((d0 + c[id]) * x[id] - nb);
             }
         }
     }
 }
 
-void PoissonSolver3D::conjugateGradient(Grid3D& grid,
-                                         const std::vector<double>& rhs,
-                                         std::vector<double>& solution,
-                                         int maxIter, double tol) const {
-    const size_t N = grid.totalCells;
+void PoissonSolver3D::buildRHS(const Grid3D& g, const std::vector<double>& src,
+                                std::vector<double>& b) const {
+    const int nx = g.nx, ny = g.ny, nz = g.nz;
+    const Coeffs k = coeffs(g);
 
-    // Resize workspace if needed
-    if (r_.size() != N) {
-        r_.resize(N); p_.resize(N); Ap_.resize(N); z_.resize(N);
-    }
+    #pragma omp parallel for collapse(2) schedule(static)
+    for (int iz = 0; iz < nz; iz++) {
+        for (int iy = 0; iy < ny; iy++) {
+            for (int ix = 0; ix < nx; ix++) {
+                const size_t id = g.idx(ix, iy, iz);
+                if (g.isFixed(iz, id)) { b[id] = g.V_fixed[id]; continue; }
 
-    // Compute r = rhs - A*solution
-    applyLaplacian(grid, solution, Ap_);
-
-    #pragma omp parallel for schedule(static)
-    for (int i = 0; i < static_cast<int>(N); i++) {
-        r_[i] = rhs[i] - Ap_[i];
-    }
-
-    // Jacobi preconditioner: z = M^{-1} * r
-    const double invDx2 = 1.0 / ((grid.dx * 1e-3) * (grid.dx * 1e-3));
-    const double invDy2 = 1.0 / ((grid.dy * 1e-3) * (grid.dy * 1e-3));
-    const double invDz2 = 1.0 / ((grid.dz * 1e-3) * (grid.dz * 1e-3));
-    const double diagVal = -2.0 * (invDx2 + invDy2 + invDz2);
-
-    #pragma omp parallel for schedule(static)
-    for (int i = 0; i < static_cast<int>(N); i++) {
-        if (grid.isInterior[i]) {
-            z_[i] = r_[i] / diagVal;
-        } else {
-            z_[i] = r_[i]; // Identity on boundaries
+                auto bc = [&](int jx, int jy, int jz) -> double {
+                    size_t j = g.idx(jx, jy, jz);
+                    return g.isFixed(jz, j) ? g.V_fixed[j] : 0.0;
+                };
+                double nb = k.ax * (bc(lo(ix), iy, iz) + bc(hi(ix, nx), iy, iz))
+                          + k.ay * (bc(ix, lo(iy), iz) + bc(ix, hi(iy, ny), iz))
+                          + k.az * (bc(ix, iy, lo(iz)) + bc(ix, iy, hi(iz, nz)));
+                b[id] = g.nodeVolumeFraction(ix, iy, iz) * (src[id] + nb);
+            }
         }
     }
+}
 
-    std::copy(z_.begin(), z_.end(), p_.begin());
+int PoissonSolver3D::conjugateGradient(const Grid3D& g, const std::vector<double>& c,
+                                        const std::vector<double>& b,
+                                        std::vector<double>& x, int maxIter,
+                                        double tol) {
+    const size_t N = g.totalCells;
+    const int n = static_cast<int>(N);
+    r_.resize(N); p_.resize(N); Ap_.resize(N); z_.resize(N); diag_.resize(N);
 
-    double rz_old = 0.0;
-    #pragma omp parallel for reduction(+:rz_old)
-    for (int i = 0; i < static_cast<int>(N); i++) {
-        rz_old += r_[i] * z_[i];
+    // Jacobi preconditioner and initial residual. Dirichlet rows are
+    // identity and x already equals b there, so their residual is zero.
+    const Coeffs k = coeffs(g);
+    const double d0 = 2.0 * (k.ax + k.ay + k.az);
+    #pragma omp parallel for collapse(2) schedule(static)
+    for (int iz = 0; iz < g.nz; iz++)
+        for (int iy = 0; iy < g.ny; iy++)
+            for (int ix = 0; ix < g.nx; ix++) {
+                size_t id = g.idx(ix, iy, iz);
+                diag_[id] = g.isFixed(iz, id) ? 1.0
+                          : g.nodeVolumeFraction(ix, iy, iz) * (d0 + c[id]);
+            }
+
+    applyOperator(g, c, x, Ap_);
+    double bnorm2 = 0.0, rz = 0.0, rnorm2 = 0.0;
+    #pragma omp parallel for reduction(+:bnorm2,rz,rnorm2) schedule(static)
+    for (int i = 0; i < n; i++) {
+        r_[i] = b[i] - Ap_[i];
+        z_[i] = r_[i] / diag_[i];
+        p_[i] = z_[i];
+        rz += r_[i] * z_[i];
+        rnorm2 += r_[i] * r_[i];
+        const int iz = i / (g.nx * g.ny);
+        if (!g.isFixed(iz, static_cast<size_t>(i))) bnorm2 += b[i] * b[i];
     }
+    // Relative tolerance against the free-node RHS (which includes the
+    // Dirichlet contributions, so it is non-zero even for Laplace problems).
+    double bnorm = std::sqrt(bnorm2);
+    if (bnorm == 0.0) bnorm = 1.0;
+    const double target = tol * bnorm;
 
-    for (int iter = 0; iter < maxIter; iter++) {
-        applyLaplacian(grid, p_, Ap_);
-
+    int iter = 0;
+    double rnorm = std::sqrt(rnorm2);
+    stats_.relResidual = rnorm / bnorm;
+    while (iter < maxIter && rnorm > target) {
+        applyOperator(g, c, p_, Ap_);
         double pAp = 0.0;
-        #pragma omp parallel for reduction(+:pAp)
-        for (int i = 0; i < static_cast<int>(N); i++) {
-            pAp += p_[i] * Ap_[i];
-        }
+        #pragma omp parallel for reduction(+:pAp) schedule(static)
+        for (int i = 0; i < n; i++) pAp += p_[i] * Ap_[i];
+        if (pAp <= 0.0) break;  // operator is SPD; guards against round-off
+        const double alpha = rz / pAp;
 
-        if (std::abs(pAp) < 1e-30) break;
-        double alpha = rz_old / pAp;
-
-        double rz_new = 0.0;
-        #pragma omp parallel for reduction(+:rz_new)
-        for (int i = 0; i < static_cast<int>(N); i++) {
-            solution[i] += alpha * p_[i];
+        double rzNew = 0.0;
+        rnorm2 = 0.0;
+        #pragma omp parallel for reduction(+:rzNew,rnorm2) schedule(static)
+        for (int i = 0; i < n; i++) {
+            x[i]  += alpha * p_[i];
             r_[i] -= alpha * Ap_[i];
-
-            // Preconditioner
-            if (grid.isInterior[i]) {
-                z_[i] = r_[i] / diagVal;
-            } else {
-                z_[i] = r_[i];
-            }
-            rz_new += r_[i] * z_[i];
+            z_[i]  = r_[i] / diag_[i];
+            rzNew  += r_[i] * z_[i];
+            rnorm2 += r_[i] * r_[i];
         }
-
-        // Check convergence
-        double rnorm = 0.0;
-        #pragma omp parallel for reduction(+:rnorm)
-        for (int i = 0; i < static_cast<int>(N); i++) {
-            rnorm += r_[i] * r_[i];
-        }
-        if (std::sqrt(rnorm) < tol) break;
-
-        double beta = rz_new / rz_old;
+        const double beta = rzNew / rz;
+        rz = rzNew;
         #pragma omp parallel for schedule(static)
-        for (int i = 0; i < static_cast<int>(N); i++) {
-            p_[i] = z_[i] + beta * p_[i];
-        }
-        rz_old = rz_new;
+        for (int i = 0; i < n; i++) p_[i] = z_[i] + beta * p_[i];
+
+        rnorm = std::sqrt(rnorm2);
+        iter++;
     }
+    stats_.relResidual = rnorm / bnorm;
+    stats_.converged = rnorm <= target;
+    return iter;
 }
 
-void PoissonSolver3D::solve(Grid3D& grid, const SimParams& params,
+void PoissonSolver3D::solve(Grid3D& grid, const SimParams& /*params*/,
                              int maxIter, double tol) {
     const size_t N = grid.totalCells;
-    std::vector<double> rhs(N, 0.0);
-
-    const double coeff = -1.0 / EPS_0;
+    c_.assign(N, 0.0);
+    src_.resize(N);
+    b_.resize(N);
 
     #pragma omp parallel for schedule(static)
-    for (int i = 0; i < static_cast<int>(N); i++) {
-        if (grid.isBound[i]) {
-            rhs[i] = grid.V_fixed[i];
-        } else if (grid.isInterior[i]) {
-            rhs[i] = coeff * grid.rho[i];
-        } else {
-            rhs[i] = 0.0; // Neumann edges
-        }
-    }
+    for (int i = 0; i < static_cast<int>(N); i++) src_[i] = grid.rho[i] / EPS_0;
 
-    conjugateGradient(grid, rhs, grid.V, maxIter, tol);
+    for (int iz = 0; iz < grid.nz; iz++)
+        for (int iy = 0; iy < grid.ny; iy++)
+            for (int ix = 0; ix < grid.nx; ix++) {
+                size_t id = grid.idx(ix, iy, iz);
+                if (grid.isFixed(iz, id)) grid.V[id] = grid.V_fixed[id];
+            }
+
+    buildRHS(grid, src_, b_);
+    stats_ = Stats{};
+    stats_.cgIters = conjugateGradient(grid, c_, b_, grid.V, maxIter, tol);
     grid.computeEField();
 }
 
 void PoissonSolver3D::solveWithBoltzmann(Grid3D& grid, const SimParams& params,
                                           int outerIter, int cgIter) {
     const size_t N = grid.totalCells;
-    const double Te = params.electronTemp_eV;
+    const int n = static_cast<int>(N);
+    const double Te = params.electronTemp_eV;       // [eV] == [V] per e
     const double n0 = params.plasmaDensity;
-
-    double vPlasma = params.grids.empty()
+    const double vPlasma = params.grids.empty()
         ? 1000.0 + params.plasmaOffset_V
         : params.grids[0].voltage_V + params.plasmaOffset_V;
+    const double kE = Q_E * n0 / EPS_0;              // e n0 / eps0  [V/m^2]
 
-    const double coeff = -1.0 / EPS_0;
-    const double omega = 0.2; // Under-relaxation
+    c_.resize(N); src_.resize(N); b_.resize(N);
+    std::vector<double> Vprev(N);
 
-    std::vector<double> rhs(N, 0.0);
-
-    for (int outer = 0; outer < outerIter; outer++) {
-        // Compute Boltzmann electron density
-        #pragma omp parallel for schedule(static)
-        for (int i = 0; i < static_cast<int>(N); i++) {
-            if (grid.isBound[i]) {
-                rhs[i] = grid.V_fixed[i];
-            } else if (grid.isInterior[i]) {
-                double Ve = std::min(grid.V[i], vPlasma);
-                double rho_e = -Q_E * n0 * std::exp((Ve - vPlasma) / Te);
-                double rho_total = grid.rho[i] + rho_e;
-                rhs[i] = coeff * rho_total;
-            } else {
-                rhs[i] = 0.0;
+    // Dirichlet values are imposed exactly (no relaxation), so an RF change
+    // to V_fixed takes effect immediately.
+    #pragma omp parallel for collapse(2) schedule(static)
+    for (int iz = 0; iz < grid.nz; iz++)
+        for (int iy = 0; iy < grid.ny; iy++)
+            for (int ix = 0; ix < grid.nx; ix++) {
+                size_t id = grid.idx(ix, iy, iz);
+                if (grid.isFixed(iz, id)) grid.V[id] = grid.V_fixed[id];
             }
-        }
 
-        std::vector<double> V_new = grid.V;
-        conjugateGradient(grid, rhs, V_new, cgIter, 1e-5);
-
-        // Under-relax
+    stats_ = Stats{};
+    int totalCG = 0;
+    for (int it = 0; it < outerIter; it++) {
+        // Newton linearisation of rho_e(V) = -e n0 exp((min(V,Vp)-Vp)/Te):
+        //   -lap V = rho_i/eps0 - kE*e(Vk) - kE*e(Vk)/Te * (V - Vk)
+        //   => (-lap + c) V = rho_i/eps0 - kE*e(Vk) + c*Vk,  c = kE*e(Vk)/Te
+        // (c = 0 where V >= Vp, where the density is capped at n0).
+        // Plume electrons downstream of the last grid, n = n_inf exp((V-Vp)/Te),
+        // capped at exp(3) n_inf (~20x, ample for quasi-neutrality inside the
+        // beam) and held constant above the cap, like the upstream electrons.
+        // A cap of exp(20) let the density jump ~5e8-fold where the potential
+        // was well above Vp (e.g. when the beam front first reaches the
+        // downstream boundary with the plume referenced to a fixed Vp); the
+        // Newton step then overshot and produced ~1e9 V/m field spikes.
+        const double kP = Q_E * grid.plumeDensity / EPS_0;
+        const double TeP = grid.plumeTe, VP = grid.plumeV;
+        const int izPlume = static_cast<int>(std::ceil(grid.plumeZStart_mm / grid.dz));
+        const int nxy = grid.nx * grid.ny;
         #pragma omp parallel for schedule(static)
-        for (int i = 0; i < static_cast<int>(N); i++) {
-            grid.V[i] = (1.0 - omega) * grid.V[i] + omega * V_new[i];
+        for (int i = 0; i < n; i++) {
+            const double V = grid.V[i];
+            const double e = std::exp((std::min(V, vPlasma) - vPlasma) / Te);
+            double c = (V < vPlasma) ? kE * e / Te : 0.0;
+            double s = grid.rho[i] / EPS_0 - kE * e;
+            if (kP > 0.0 && i / nxy >= izPlume) {
+                const double x = (V - VP) / TeP;
+                constexpr double xCap = 3.0;
+                const double ep = std::exp(std::min(x, xCap));
+                s -= kP * ep;
+                if (x < xCap) c += kP * ep / TeP;
+            }
+            c_[i]   = c;
+            src_[i] = s + c * V;
+            Vprev[i] = V;
         }
-    }
+        buildRHS(grid, src_, b_);   // c_ is ignored on Dirichlet rows
 
+        // 1e-6 relative: well below the particle noise in rho; tighter
+        // tolerances change no diagnostic but cost ~2.5x more CG iterations.
+        totalCG += conjugateGradient(grid, c_, b_, grid.V, cgIter, 1e-6);
+
+        double maxDV = 0.0;
+        #pragma omp parallel for reduction(max:maxDV) schedule(static)
+        for (int i = 0; i < n; i++)
+            maxDV = std::max(maxDV, std::abs(grid.V[i] - Vprev[i]));
+
+        stats_.newtonIters = it + 1;
+        stats_.maxDeltaV = maxDV;
+        const bool cgOk = stats_.converged;   // set by conjugateGradient
+        stats_.converged = cgOk && maxDV < 1e-4 * Te;
+        if (stats_.converged) break;
+    }
+    stats_.cgIters = totalCG;
     grid.computeEField();
 }
 
