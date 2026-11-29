@@ -28,6 +28,18 @@
 //   --nDown M3     neutral density downstream (default 7.5e17)
 //   --warm N       warm-up steps (default 2000)
 //   --steps N      averaging steps (default 6000)
+//   --farL MM      far-plume CEX source (default 0 = off): CEX ions created
+//                  along an equivalent length MM of plume beyond the domain,
+//                  half of them returning towards the grid. In a periodic
+//                  cell the plume is flat, so ions born there cannot get
+//                  back on their own; in the thruster the plume-scale
+//                  potential returns them (Farnell 2007 "Region 4", the
+//                  global CEX current). Goebel & Katz give an effective CEX
+//                  collection length of ~30 mm.
+//                  Rate = 1/2 (I_beam/e) n_down sigma(E_beam) L.
+//   --farE EV      their axial energy towards the grid (default 2 = plume Te)
+//   --farZ MM      injection plane, mm downstream of the accel face
+//                  (default 2: beyond it the plume potential is flat)
 //   --split K      split each new CEX ion into K ions of weight W/K
 //                  (default 32): K times the statistics of CEX erosion
 //   --dt NS        time step in ns (default 0.5)
@@ -52,6 +64,8 @@
 // DIR/progress.csv (step, beam current, accel current, ...).
 #include "core/Simulator3D.h"
 #include "core/Constants.h"
+#include "core/CollisionHandler.h"
+#include <random>
 
 #include <algorithm>
 #include <chrono>
@@ -74,6 +88,7 @@ int main(int argc, char** argv) {
     double gap = 0.306, dx = 0.03, drift = 6.0, upstream = 1.0;
     double nGap = 9e18, nDown = 7.5e17, dtNs = 0.5, plumeV = 12.0;
     int warm = 2000, steps = 6000, snapEvery = 0, split = 32;
+    double farL = 0.0, farE = 2.0, farZ = 2.0;
     std::string out = "nstar_out", angular = "wei", yieldModel = "eckstein";
     for (int i = 1; i < argc; i++) {
         auto arg = [&](const char* k) { return !std::strcmp(argv[i], k) && i + 1 < argc; };
@@ -95,6 +110,9 @@ int main(int argc, char** argv) {
         else if (arg("--plumeV")) plumeV = std::atof(argv[++i]);
         else if (arg("--snap")) snapEvery = std::atoi(argv[++i]);
         else if (arg("--split")) split = std::atoi(argv[++i]);
+        else if (arg("--farL")) farL = std::atof(argv[++i]);
+        else if (arg("--farE")) farE = std::atof(argv[++i]);
+        else if (arg("--farZ")) farZ = std::atof(argv[++i]);
         else { std::fprintf(stderr, "unknown option %s\n", argv[i]); return 1; }
     }
     mkdir(out.c_str(), 0755);
@@ -210,6 +228,29 @@ int main(int argc, char** argv) {
         return Q_E * sv / ((zb1 - zb0) * 1e-3);
     };
     double sumBeam = 0;
+
+    // Far-plume CEX source (see --farL)
+    std::mt19937 frng(97);
+    std::uniform_real_distribution<double> fu(0.0, 1.0);
+    std::normal_distribution<double> fn(0.0, 1.0);
+    const double sigBeam = CollisionHandler::cexCrossSection(Vs + VD);
+    const double vth = std::sqrt(K_B * p.neutralTemp_K / M_XE);
+    const double vIn = std::sqrt(2.0 * farE * Q_E / M_XE);
+    double farCarry = 0.0, farInjected = 0.0;
+    auto farSource = [&](double Ibeam) {
+        if (farL <= 0.0 || Ibeam <= 0.0) return;
+        const double rate = 0.5 * (Ibeam / Q_E) * nDown * sigBeam * (farL * 1e-3);   // ions/s
+        const double w = sim.getIons().count ? (Iinj * p.dt / (Q_E * 500.0)) / split : 1.0;
+        farCarry += rate * p.dt / w;
+        int nNew = static_cast<int>(farCarry);
+        farCarry -= nNew;
+        ParticleArray& ions = sim.getIonsMutable();
+        for (int j = 0; j < nNew; j++) {
+            ions.add(Lx * fu(frng), Ly * fu(frng), za1 + farZ, vth * fn(frng), vth * fn(frng),
+                     -vIn + vth * fn(frng), Species::CEX_Ion, w);
+            farInjected += w;
+        }
+    };
     FILE* hitsFile = std::fopen((out + "/hits.bin").c_str(), "wb");
 
     // Live snapshot for tools/live_nstar.py (written to a temp file, then
@@ -278,6 +319,7 @@ int main(int argc, char** argv) {
     for (int k = 1; k <= warm + steps; k++) {
         if (k == warm + 1) std::fill(g.damage.begin(), g.damage.end(), 0.0);
         sim.step(p);
+        farSource(beamCurrent());
         const auto& I = sim.getElectrodeIonCurrent();
         const double beam = beamCurrent();
         if (k > warm) { sumScreen += I[0]; sumAccel += I[1]; sumBeam += beam; nAvg++; }
@@ -435,6 +477,10 @@ int main(int argc, char** argv) {
                      Ibeam * 1e3, Ibeam * 1e3 / 2);
         std::fprintf(o, "accel impingement per cell %.5f mA (%.3f%% of beam)\n", Iaccel * 1e3,
                      100 * Iaccel / Ibeam);
+        if (farL > 0)
+            std::fprintf(o, "far-plume CEX source: L %.1f mm, %.1f eV at %.1f mm, injected %.4g real ions"
+                         " = %.5f mA average\n", farL, farE, farZ, farInjected,
+                         farInjected * Q_E / ((warm + steps) * p.dt) * 1e3);
         std::fprintf(o, "pit rate %.2f um/khr, mid-groove rate %.2f um/khr, max web rate %.2f um/khr\n",
                      pit, groove, webMax);
         std::fprintf(o, "wall time %.0f s (%.2f h) for %d steps, %.2f M nodes, %d OpenMP threads\n",

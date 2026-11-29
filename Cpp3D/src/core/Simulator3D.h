@@ -43,6 +43,8 @@ public:
     const Grid3D& getGrid() const { return grid_; }
     Grid3D& getGrid() { return grid_; }
     const ParticleArray& getIons() const { return ions_; }
+    // Mutable access, e.g. to add an external ion source between steps
+    ParticleArray& getIonsMutable() { return ions_; }
     const ParticleArray& getElectrons() const { return electrons_; }
     int getIteration() const { return iteration_; }
     double getTime() const { return iteration_ * dt_; }
