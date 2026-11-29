@@ -338,7 +338,11 @@ Simulator3D::getErosionMap(const SimParams& params) const {
     // until we find the downstream-most original accel-grid voxel, then
     // keep walking inward while cells are eroded. The consecutive eroded-
     // cell count × dz is the groove depth at that (x, y).
+#if defined(_MSC_VER) && !defined(__clang__)
+    #pragma omp parallel for
+#else
     #pragma omp parallel for collapse(2)
+#endif
     for (int iy = 0; iy < m.ny; iy++) {
         for (int ix = 0; ix < m.nx; ix++) {
             int iz_down = -1;

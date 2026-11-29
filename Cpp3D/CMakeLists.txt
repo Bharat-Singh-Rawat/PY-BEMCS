@@ -22,6 +22,11 @@ option(BUILD_TESTS   "Build the physics validation tests" ON)
 # ── OpenMP ───────────────────────────────────────────────────────────────────
 if(USE_OPENMP)
     find_package(OpenMP REQUIRED)
+    # MSVC's default /openmp is OpenMP 2.0, which rejects reduction(max:...)
+    # and ignores collapse; /openmp:llvm (VS 2019 16.9+) implements OpenMP 3.1.
+    if(MSVC)
+        set_property(TARGET OpenMP::OpenMP_CXX PROPERTY INTERFACE_COMPILE_OPTIONS /openmp:llvm)
+    endif()
 endif()
 
 # ── Physics core (no Qt/VTK dependency) ──────────────────────────────────────
@@ -47,6 +52,15 @@ endif()
 # ── OpenCASCADE (STEP import) ────────────────────────────────────────────────
 if(USE_OCCT)
     find_package(OpenCASCADE REQUIRED)
+    # OCCT 7.8+ merged the STEP translator libraries into TKDESTEP / TKDE
+    if(TARGET TKDESTEP)
+        set(BEMCS_OCCT_STEP_LIBS TKDESTEP TKDE TKXSBase)
+    else()
+        set(BEMCS_OCCT_STEP_LIBS TKXDESTEP TKSTEP TKSTEPBase TKSTEPAttr TKSTEP209 TKXSBase)
+    endif()
+    set(BEMCS_OCCT_LIBS
+        TKernel TKMath TKBRep TKTopAlgo TKGeomBase ${BEMCS_OCCT_STEP_LIBS}
+        TKG3d TKG2d TKShHealing TKMesh TKGeomAlgo TKBO TKPrim TKBool)
 endif()
 
 # ── Geometry: CAD import and voxelisation (no Qt/VTK dependency) ─────────────
@@ -62,12 +76,7 @@ set_target_properties(bemcs_geometry PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC 
 if(USE_OCCT)
     target_compile_definitions(bemcs_geometry PUBLIC USE_OCCT)
     target_include_directories(bemcs_geometry PUBLIC ${OpenCASCADE_INCLUDE_DIR})
-    target_link_libraries(bemcs_geometry PUBLIC
-        TKernel TKMath TKBRep TKTopAlgo TKGeomBase
-        TKXDESTEP TKSTEP TKSTEPBase TKSTEPAttr TKSTEP209 TKXSBase
-        TKG3d TKG2d TKShHealing
-        TKMesh TKGeomAlgo TKBO TKPrim TKBool
-    )
+    target_link_libraries(bemcs_geometry PUBLIC ${BEMCS_OCCT_LIBS})
 endif()
 
 if(BUILD_TESTS)
@@ -169,13 +178,23 @@ endif()
 
 if(USE_OCCT)
     target_include_directories(${PROJECT_NAME} PRIVATE ${OpenCASCADE_INCLUDE_DIR})
-    target_link_libraries(${PROJECT_NAME} PRIVATE
-        TKernel TKMath TKBRep TKTopAlgo TKGeomBase
-        TKXDESTEP TKSTEP TKSTEPBase TKSTEPAttr TKSTEP209 TKXSBase
-        TKG3d TKG2d TKShHealing
-        TKMesh TKGeomAlgo
-    )
+    target_link_libraries(${PROJECT_NAME} PRIVATE ${BEMCS_OCCT_LIBS})
 endif()
 
 # ── Install ──────────────────────────────────────────────────────────────────
-install(TARGETS ${PROJECT_NAME} RUNTIME DESTINATION bin)
+# Windows: also copy the DLLs the application needs from the dependency
+# prefix (e.g. a conda env's Library/bin) next to the executable, so the
+# install tree can be packaged as-is (packaging/windows/pybemcs3d.iss).
+if(WIN32 AND NOT CMAKE_VERSION VERSION_LESS 3.21)
+    install(TARGETS ${PROJECT_NAME} RUNTIME_DEPENDENCY_SET bemcs_deps RUNTIME DESTINATION bin)
+    set(_dep_dirs)
+    foreach(_p IN LISTS CMAKE_PREFIX_PATH)
+        list(APPEND _dep_dirs "${_p}/Library/bin" "${_p}/bin")
+    endforeach()
+    install(RUNTIME_DEPENDENCY_SET bemcs_deps DESTINATION bin
+        DIRECTORIES ${_dep_dirs}
+        PRE_EXCLUDE_REGEXES "api-ms-.*" "ext-ms-.*"
+        POST_EXCLUDE_REGEXES ".*[Ss]ystem32/.*\\.dll")
+else()
+    install(TARGETS ${PROJECT_NAME} RUNTIME DESTINATION bin)
+endif()

@@ -1,0 +1,130 @@
+# Build PYBEMCS-3D installers (Linux AppImage, Windows setup.exe) and, on a
+# BEMCS-3D_v* tag, publish them as a GitHub Release.
+#   - manual run (Actions > Run workflow): builds and uploads the installers
+#     as workflow artifacts only
+#   - git tag BEMCS-3D_v2.0.0 && git push origin BEMCS-3D_v2.0.0: release
+name: BEMCS-3D installers
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["BEMCS-3D_v*"]
+  pull_request:
+    paths:
+      - "Cpp3D/packaging/**"
+      - "Cpp3D/CMakeLists.txt"
+      - ".github/workflows/release-bemcs3d.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        shell: bash -el {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: conda-incubator/setup-miniconda@v3
+        with:
+          miniforge-version: latest
+          environment-file: Cpp3D/packaging/environment.yml
+          activate-environment: pybemcs3d
+      - name: Compiler and Linux-only runtime libraries
+        run: conda install -y -c conda-forge cxx-compiler xcb-util-cursor
+      - name: Version
+        run: |
+          v="${GITHUB_REF_NAME#BEMCS-3D_v}"
+          [[ "$GITHUB_REF_TYPE" == tag ]] || v="0.0.0-dev+${GITHUB_SHA::7}"
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+      - name: Configure
+        run: >
+          cmake -S Cpp3D -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_PREFIX_PATH="$CONDA_PREFIX" -DBUILD_GUI=ON -DUSE_VTK=ON
+          -DUSE_OCCT=ON -DUSE_OPENMP=ON -DBUILD_TESTS=ON
+      - name: Build
+        run: cmake --build build -j 4
+      - name: Physics tests
+        run: OMP_NUM_THREADS=4 ./build/bemcs_tests
+      - name: AppImage
+        run: Cpp3D/packaging/linux/build_appimage.sh build dist "$VERSION"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-appimage
+          path: dist/*.AppImage
+
+  windows:
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: bash -el {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: conda-incubator/setup-miniconda@v3
+        with:
+          miniforge-version: latest
+          environment-file: Cpp3D/packaging/environment.yml
+          activate-environment: pybemcs3d
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Version
+        run: |
+          v="${GITHUB_REF_NAME#BEMCS-3D_v}"
+          [[ "$GITHUB_REF_TYPE" == tag ]] || v="0.0.0-dev"
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+          echo "PREFIX=$(cygpath -m "$CONDA_PREFIX")/Library" >> "$GITHUB_ENV"
+      - name: Configure
+        run: >
+          cmake -S Cpp3D -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl
+          -DCMAKE_PREFIX_PATH="$PREFIX" -DBUILD_GUI=ON -DUSE_VTK=ON
+          -DUSE_OCCT=ON -DUSE_OPENMP=ON -DBUILD_TESTS=OFF
+      - name: Build
+        run: cmake --build build -j 4
+      - name: Stage (executable, DLLs, Qt plugins)
+        run: |
+          cmake --install build --prefix stage
+          wdq="$PREFIX/bin/windeployqt6.exe"; [[ -f "$wdq" ]] || wdq="$PREFIX/bin/windeployqt.exe"
+          qtp="$PREFIX/bin/qtpaths6.exe"; [[ -f "$qtp" ]] || qtp="$PREFIX/bin/qtpaths.exe"
+          ls "$PREFIX/bin" | grep -i -E 'windeployqt|qtpaths' || true
+          "$wdq" --qtpaths "$qtp" --release --no-translations --compiler-runtime stage/bin/PYBEMCS3D.exe
+          # /openmp:llvm needs the LLVM OpenMP runtime (libomp140.x86_64.dll).
+          # It ships with the current VC++ 2015-2022 Redistributable (installed in
+          # System32 on the runner); bundle it so the app also starts where that
+          # redistributable is missing or old. Visual Studio's own copies are in
+          # debug_nonredist and must not be shipped.
+          omp="/c/Windows/System32/libomp140.x86_64.dll"
+          [[ -f "$omp" ]] || { echo "libomp140.x86_64.dll not found in System32" >&2; exit 1; }
+          echo "OpenMP runtime: $omp"
+          cp "$omp" stage/bin/
+          ls stage/bin | head -50; du -sh stage
+      - name: Installer
+        run: |
+          iscc="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
+          [[ -f "$iscc" ]] || { choco install innosetup -y --no-progress; }
+          # Git Bash would rewrite the /D... switches into paths
+          MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' "$iscc" /DAppVersion="$VERSION" \
+                  /DStageDir="$(cygpath -w "$PWD/stage")" /DOutDir="$(cygpath -w "$PWD/dist")" \
+                  "$(cygpath -w "$PWD/Cpp3D/packaging/windows/pybemcs3d.iss")"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: dist/*.exe
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: ${{ github.ref_name }}
+          body_path: docs/releases/${{ github.ref_name }}.md
+          files: dist/*
