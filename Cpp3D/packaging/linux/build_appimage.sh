@@ -52,6 +52,18 @@ cd "$out"
 # conda-forge's Qt reads qt6.conf, not the qt.conf written by the Qt plugin;
 # without it the platform plugins (xcb) are not found
 cp "$app/usr/bin/qt.conf" "$app/usr/bin/qt6.conf"
+# When run as an AppImage, Qt reports the .AppImage file as the application
+# path ($APPIMAGE), so qt6.conf inside the image is not found either: launch
+# through a small AppRun that points Qt at the bundled plugins.
+rm -f "$app/AppRun"
+cat > "$app/AppRun" <<'APPRUN'
+#!/bin/sh
+HERE="$(dirname "$(readlink -f "$0")")"
+export QT_PLUGIN_PATH="$HERE/usr/plugins"
+export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-xcb}"
+exec "$HERE/usr/bin/PYBEMCS3D" "$@"
+APPRUN
+chmod 755 "$app/AppRun"
 # Pass 2: package
 "$out/tools/linuxdeploy-x86_64.AppImage" --appdir "$app" --output appimage
 echo "AppImage: $LDAI_OUTPUT"
