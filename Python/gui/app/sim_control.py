@@ -296,18 +296,35 @@ class SimControlMixin:
                 self._seq_scenario_histories.pop(active_scen, None)
             if hasattr(self, '_sweep_tracking_buffers') and isinstance(self._sweep_tracking_buffers, dict):
                 self._sweep_tracking_buffers.pop(active_scen, None)
+            if hasattr(self, '_sweep_gif_histories') and isinstance(self._sweep_gif_histories, dict):
+                self._sweep_gif_histories.pop(active_scen, None)
+            if hasattr(self, '_sweep_recorded_frames') and isinstance(self._sweep_recorded_frames, dict):
+                self._sweep_recorded_frames.pop(active_scen, None)
+            if hasattr(self, '_sweep_recorded_particles') and isinstance(self._sweep_recorded_particles, dict):
+                self._sweep_recorded_particles.pop(active_scen, None)
         else:
             if hasattr(self, '_seq_scenario_histories') and isinstance(self._seq_scenario_histories, dict):
                 self._seq_scenario_histories.clear()
             if hasattr(self, '_sweep_tracking_buffers') and isinstance(self._sweep_tracking_buffers, dict):
                 self._sweep_tracking_buffers.clear()
+            if hasattr(self, '_sweep_gif_histories') and isinstance(self._sweep_gif_histories, dict):
+                self._sweep_gif_histories.clear()
+            if hasattr(self, '_sweep_recorded_frames') and isinstance(self._sweep_recorded_frames, dict):
+                self._sweep_recorded_frames.clear()
+            if hasattr(self, '_sweep_recorded_particles') and isinstance(self._sweep_recorded_particles, dict):
+                self._sweep_recorded_particles.clear()
         self.recorded_frames.clear()
+        if hasattr(self, '_recorded_frame_particles'):
+            self._recorded_frame_particles.clear()
+        if hasattr(self, '_gif_frame_history'):
+            self._gif_frame_history.clear()
         if hasattr(self, 'substep_history_iter'):
             self.substep_history_iter.clear()
             self.substep_history_ion.clear()
             self.substep_history_e.clear()
         if hasattr(self, 'chk_record'):
-            self.chk_record.setChecked(False)
+            if not getattr(self, 'is_sweep_active', False):
+                self.chk_record.setChecked(False)
             self.chk_record.setText("Record Frames (0)")
         if hasattr(self, 'div_scrollbar'):
             self.div_scrollbar.blockSignals(True)

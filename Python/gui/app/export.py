@@ -264,9 +264,253 @@ class ExportMixin:
                 progress.close()
             self.sim_isRunning = was_running
 
+    @staticmethod
+    def _qpixmap_to_rgba(qpix):
+        qimg = qpix.toImage().convertToFormat(QImage.Format_RGBA8888)
+        width = qimg.width()
+        height = qimg.height()
+        ptr = qimg.bits()
+        ptr.setsize(qimg.byteCount())
+        return np.array(ptr, dtype=np.uint8).reshape(height, width, 4).copy()
+
+    def _extract_particles_from_tracking_entry(self, arr, max_pts=100000):
+        """Convert a single tracking_buffer numpy array into a GIF particle dict."""
+        import math
+        prim_xy = np.empty((0, 2))
+        cex_xy = np.empty((0, 2))
+        elec_xy = np.empty((0, 2))
+        e_prim_eV = np.empty(0)
+        e_cex_eV = np.empty(0)
+
+        if arr is not None and isinstance(arr, np.ndarray) and arr.ndim == 2 and len(arr) > 0:
+            ncols = arr.shape[1]
+            if ncols >= 8:
+                ptypes = arr[:, 7].astype(int)
+                prim_m = (ptypes == 0)
+                cex_m = (ptypes == 1)
+                elec_m = (ptypes >= 2)
+
+                if np.any(prim_m):
+                    p_rows = arr[prim_m]
+                    st = max(1, math.ceil(len(p_rows) / max_pts))
+                    p_rows = p_rows[::st]
+                    prim_xy = p_rows[:, 1:3].copy()
+                    e_prim_eV = p_rows[:, 6].copy()
+                if np.any(cex_m):
+                    c_rows = arr[cex_m]
+                    st = max(1, math.ceil(len(c_rows) / max_pts))
+                    c_rows = c_rows[::st]
+                    cex_xy = c_rows[:, 1:3].copy()
+                    e_cex_eV = c_rows[:, 6].copy()
+                if np.any(elec_m):
+                    e_rows = arr[elec_m]
+                    st = max(1, math.ceil(len(e_rows) / max_pts))
+                    e_rows = e_rows[::st]
+                    elec_xy = e_rows[:, 1:3].copy()
+            elif ncols >= 6:
+                is_cex = arr[:, 5].astype(bool)
+                m_ion = float(getattr(getattr(self, 'sim', None), 'm_ion', 2.18e-25) or 2.18e-25)
+                q = float(getattr(getattr(self, 'sim', None), 'q', 1.602e-19) or 1.602e-19)
+                prim_m = ~is_cex
+                if np.any(prim_m):
+                    p_rows = arr[prim_m]
+                    st = max(1, math.ceil(len(p_rows) / max_pts))
+                    p_rows = p_rows[::st]
+                    prim_xy = p_rows[:, 1:3].copy()
+                    e_prim_eV = (0.5 * m_ion * (p_rows[:, 3]**2 + p_rows[:, 4]**2)) / q
+                if np.any(is_cex):
+                    c_rows = arr[is_cex]
+                    st = max(1, math.ceil(len(c_rows) / max_pts))
+                    c_rows = c_rows[::st]
+                    cex_xy = c_rows[:, 1:3].copy()
+                    e_cex_eV = (0.5 * m_ion * (c_rows[:, 3]**2 + c_rows[:, 4]**2)) / q
+
+        has_ptcls = (len(prim_xy) > 0) or (len(cex_xy) > 0) or (len(elec_xy) > 0)
+        return {
+            'prim_xy': prim_xy,
+            'cex_xy': cex_xy,
+            'elec_xy': elec_xy,
+            'e_prim_eV': e_prim_eV,
+            'e_cex_eV': e_cex_eV,
+            'has_particles': has_ptcls,
+            'hidden_in_gui': True,
+        }
+
+    def _get_reconstructable_history_frames(self):
+        """Return a list of frame metadata dicts to reconstruct a GIF when recorded_frames is empty."""
+        if hasattr(self, '_sync_selected_sweep_scenario_for_export'):
+            self._sync_selected_sweep_scenario_for_export()
+
+        gif_hist = getattr(self, '_gif_frame_history', None)
+        if gif_hist and len(gif_hist) > 0:
+            return list(gif_hist)
+
+        trk_buf = getattr(self, 'tracking_buffer', None)
+        n_iter = len(getattr(self, 'iter_history', []))
+        if trk_buf and len(trk_buf) > 0:
+            frames = []
+            for k, entry in enumerate(trk_buf):
+                ptcls = self._extract_particles_from_tracking_entry(entry)
+                h_idx = min(k, max(0, n_iter - 1)) if n_iter > 0 else 0
+                frames.append({
+                    'hist_idx': h_idx,
+                    **ptcls,
+                })
+            return frames
+
+        # Fallback: check if current simulation or active sweep scenario has particles/history
+        ptcls = getattr(self, '_last_gif_ptcls', None)
+        if (not ptcls or not ptcls.get('has_particles', False)) and hasattr(self, '_extract_gif_particles_from_snap'):
+            ptcls = self._extract_gif_particles_from_snap(None)
+
+        if (not ptcls or not ptcls.get('has_particles', False)) and hasattr(self, '_get_merged_sweep_status_dict'):
+            try:
+                status_dict = self._get_merged_sweep_status_dict()
+                scen_idx = (
+                    self.combo_sweep_scenario.currentIndex() + 1
+                    if hasattr(self, 'combo_sweep_scenario') and self.combo_sweep_scenario.count() > 0
+                    else getattr(self, 'sweep_current_idx', 0) + 1
+                )
+                info = status_dict.get(scen_idx, {})
+                if info:
+                    ptcls = self._extract_gif_particles_from_snap(info)
+            except Exception:
+                pass
+
+        if ptcls is None:
+            ptcls = {
+                'prim_xy': np.empty((0, 2)),
+                'cex_xy': np.empty((0, 2)),
+                'elec_xy': np.empty((0, 2)),
+                'e_prim_eV': np.empty(0),
+                'e_cex_eV': np.empty(0),
+                'has_particles': False,
+                'hidden_in_gui': True,
+            }
+
+        if n_iter > 0:
+            max_reconstruct = 60
+            stride = max(1, len(self.iter_history) // max_reconstruct)
+            indices = list(range(0, n_iter, stride))
+            if indices[-1] != n_iter - 1:
+                indices.append(n_iter - 1)
+            return [{'hist_idx': idx, **ptcls} for idx in indices]
+
+        if ptcls.get('has_particles', False):
+            return [{'hist_idx': 0, **ptcls}]
+
+        return []
+
+    def _apply_scatter_particles_for_gif(self, frame_meta):
+        """Temporarily populate scatter artists with frame_meta particles for offscreen GIF rendering."""
+        if getattr(self, 'scat_prim', None) is None or getattr(self, 'scat_cex', None) is None:
+            return
+        prim_xy = frame_meta.get('prim_xy', np.empty((0, 2)))
+        cex_xy = frame_meta.get('cex_xy', np.empty((0, 2)))
+        elec_xy = frame_meta.get('elec_xy', np.empty((0, 2)))
+        e_prim_eV = frame_meta.get('e_prim_eV', np.empty(0))
+        e_cex_eV = frame_meta.get('e_cex_eV', np.empty(0))
+
+        self.scat_prim.set_offsets(prim_xy if len(prim_xy) > 0 else np.empty((0, 2)))
+        self.scat_cex.set_offsets(cex_xy if len(cex_xy) > 0 else np.empty((0, 2)))
+        if getattr(self, 'scat_elec', None) is not None:
+            self.scat_elec.set_offsets(elec_xy if len(elec_xy) > 0 else np.empty((0, 2)))
+
+        energy_min = float('inf')
+        energy_max = float('-inf')
+
+        if len(e_prim_eV) > 0:
+            self.scat_prim.set_array(e_prim_eV)
+            energy_min = min(energy_min, float(np.min(e_prim_eV)))
+            energy_max = max(energy_max, float(np.max(e_prim_eV)))
+        else:
+            self.scat_prim.set_array(np.empty(0))
+
+        if len(e_cex_eV) > 0:
+            self.scat_cex.set_array(e_cex_eV)
+            energy_min = min(energy_min, float(np.min(e_cex_eV)))
+            energy_max = max(energy_max, float(np.max(e_cex_eV)))
+        else:
+            self.scat_cex.set_array(np.empty(0))
+
+        if energy_min != float('inf'):
+            if energy_max <= energy_min:
+                energy_max = energy_min + 1.0
+            self.scat_prim.set_clim(energy_min, energy_max)
+            self.scat_cex.set_clim(energy_min, energy_max)
+
+    def _get_canvas_rgba(self):
+        """Return current Matplotlib canvas buffer as an (H, W, 4) uint8 RGBA array."""
+        try:
+            buf = np.asarray(self.canvas.buffer_rgba(), dtype=np.uint8)
+            if buf.ndim == 3 and buf.shape[2] == 4:
+                return buf.copy()
+        except Exception:
+            pass
+        return self._qpixmap_to_rgba(self.canvas.grab())
+
+    def _composite_live_particles_into_rgba(self, base_arr, frame_meta):
+        """Render hidden particles onto ax_live and composite the ax_live region into base_arr."""
+        if not frame_meta or not frame_meta.get('has_particles', False):
+            return base_arr
+        if not hasattr(self, 'ax_live') or not hasattr(self, 'canvas') or not hasattr(self, 'fig'):
+            return base_arr
+
+        self._apply_scatter_particles_for_gif(frame_meta)
+        bg = frame_meta.get('bg_live') or getattr(self, '_bg_live', None)
+        drew_fast = False
+        if bg is not None:
+            try:
+                self.canvas.restore_region(bg)
+                if getattr(self, 'scat_prim', None) is not None:
+                    self.ax_live.draw_artist(self.scat_prim)
+                if getattr(self, 'scat_cex', None) is not None:
+                    self.ax_live.draw_artist(self.scat_cex)
+                if getattr(self, 'scat_elec', None) is not None:
+                    self.ax_live.draw_artist(self.scat_elec)
+                drew_fast = True
+            except Exception:
+                drew_fast = False
+
+        if not drew_fast:
+            self.canvas.draw()
+
+        live_arr = self._get_canvas_rgba()
+        height, width = base_arr.shape[:2]
+        lh, lw = live_arr.shape[:2]
+        fig_w, fig_h = self.fig.bbox.width, self.fig.bbox.height
+        if fig_w <= 0 or fig_h <= 0:
+            return base_arr
+
+        bbox = self.ax_live.bbox
+        if hasattr(self, 'cax_live') and self.cax_live in self.fig.axes:
+            cb_box = self.cax_live.bbox
+            bx0 = min(bbox.x0, cb_box.x0)
+            by0 = min(bbox.y0, cb_box.y0)
+            bx1 = max(bbox.x1, cb_box.x1)
+            by1 = max(bbox.y1, cb_box.y1)
+        else:
+            bx0, by0, bx1, by1 = bbox.x0, bbox.y0, bbox.x1, bbox.y1
+
+        if (lh, lw) == (height, width):
+            scale_x = width / fig_w
+            scale_y = height / fig_h
+            x0 = max(0, int(round(bx0 * scale_x)))
+            x1 = min(width, int(round(bx1 * scale_x)))
+            y0 = max(0, int(round((fig_h - by1) * scale_y)))
+            y1 = min(height, int(round((fig_h - by0) * scale_y)))
+            if x1 > x0 and y1 > y0:
+                base_arr[y0:y1, x0:x1, :3] = live_arr[y0:y1, x0:x1, :3]
+        return base_arr
+
     def save_gif(self):
-        if len(self.recorded_frames) == 0:
-            QMessageBox.warning(self, "No Frames", "No recorded frames to save.")
+        if hasattr(self, '_sync_selected_sweep_scenario_for_export'):
+            self._sync_selected_sweep_scenario_for_export()
+        has_recorded = len(self.recorded_frames) > 0
+        reconstruct_frames = [] if has_recorded else self._get_reconstructable_history_frames()
+
+        if not has_recorded and not reconstruct_frames:
+            QMessageBox.warning(self, "No Frames", "No recorded frames or simulation history available to reconstruct a GIF.")
             return
 
         suggested = os.path.join(_safe_start_dir(), time.strftime("pybemcs_%Y%m%d_%H%M%S.gif"))
@@ -277,9 +521,32 @@ class ExportMixin:
         was_running = self.sim_isRunning
         self.sim_isRunning = False
 
-        total = len(self.recorded_frames)
+        total = len(self.recorded_frames) if has_recorded else len(reconstruct_frames)
         progress = self._create_progress_dialog("Saving GIF Animation", "Preparing GIF export...", total + 1)
         cancelled = False
+
+        # Snapshot current GUI scatter & history plot state so we can restore it cleanly after reconstruction
+        saved_prim_off = self.scat_prim.get_offsets().copy() if getattr(self, 'scat_prim', None) is not None else np.empty((0, 2))
+        saved_cex_off = self.scat_cex.get_offsets().copy() if getattr(self, 'scat_cex', None) is not None else np.empty((0, 2))
+        saved_elec_off = self.scat_elec.get_offsets().copy() if getattr(self, 'scat_elec', None) is not None else np.empty((0, 2))
+        saved_prim_arr = (
+            self.scat_prim.get_array().copy()
+            if getattr(self, 'scat_prim', None) is not None and self.scat_prim.get_array() is not None
+            else np.empty(0)
+        )
+        saved_cex_arr = (
+            self.scat_cex.get_array().copy()
+            if getattr(self, 'scat_cex', None) is not None and self.scat_cex.get_array() is not None
+            else np.empty(0)
+        )
+        saved_ebs_data = self.line_ebs.get_data() if hasattr(self, 'line_ebs') else None
+        saved_div_data = self.line_div.get_data() if hasattr(self, 'line_div') else None
+        saved_div_mid_data = self.line_div_mid.get_data() if hasattr(self, 'line_div_mid') else None
+        saved_ebs_xlim = self.ax_ebs.get_xlim() if hasattr(self, 'ax_ebs') else None
+        saved_ebs_ylim = self.ax_ebs.get_ylim() if hasattr(self, 'ax_ebs') else None
+        saved_div_xlim = self.ax_div.get_xlim() if hasattr(self, 'ax_div') else None
+        saved_div_ylim = self.ax_div.get_ylim() if hasattr(self, 'ax_div') else None
+        modified_canvas = False
 
         try:
             try:
@@ -290,25 +557,94 @@ class ExportMixin:
                 return
 
             palettized_frames = []
-            for i, qpix in enumerate(self.recorded_frames):
-                if progress.wasCanceled():
-                    cancelled = True
-                    break
 
-                qimg = qpix.toImage().convertToFormat(QImage.Format_RGBA8888)
-                width = qimg.width()
-                height = qimg.height()
-                ptr = qimg.bits()
-                ptr.setsize(qimg.byteCount())
-                arr = np.array(ptr, dtype=np.uint8).reshape(height, width, 4)
-                im = Image.fromarray(arr[:, :, :3])
-                palettized_frames.append(im.quantize(colors=256, method=Image.Quantize.FASTOCTREE))
+            if has_recorded:
+                rec_meta_list = getattr(self, '_recorded_frame_particles', [])
+                gif_hist_list = getattr(self, '_gif_frame_history', [])
+                trk_buf_list = getattr(self, 'tracking_buffer', [])
 
-                pct = int(((i + 1) / (total + 1)) * 100)
-                progress.setValue(i + 1)
-                progress.setLabelText(f"Processing frame {i+1} of {total} ({pct}%)...")
-                self.lbl_status.setText(f"Saving GIF: {i+1}/{total} ({pct}%)...")
-                QApplication.processEvents()
+                for i, qpix in enumerate(self.recorded_frames):
+                    if progress.wasCanceled():
+                        cancelled = True
+                        break
+
+                    arr = self._qpixmap_to_rgba(qpix)
+
+                    # Resolve particle metadata for this recorded frame
+                    frame_meta = getattr(qpix, '_gif_particle_data', None)
+                    if frame_meta is None and i < len(rec_meta_list):
+                        frame_meta = rec_meta_list[i]
+                    if (frame_meta is None or not frame_meta.get('has_particles', False)):
+                        if i < len(gif_hist_list):
+                            frame_meta = gif_hist_list[i]
+                        elif i < len(trk_buf_list):
+                            frame_meta = self._extract_particles_from_tracking_entry(trk_buf_list[i])
+                        elif getattr(self, 'scatter_limit', 2000) is None and hasattr(self, '_extract_gif_particles_from_snap'):
+                            frame_meta = getattr(self, '_last_gif_ptcls', None) or self._extract_gif_particles_from_snap(None)
+
+                    needs_reconstruct = (
+                        frame_meta is not None
+                        and frame_meta.get('has_particles', False)
+                        and (frame_meta.get('hidden_in_gui', False) or getattr(self, 'scatter_limit', 2000) is None)
+                    )
+                    if needs_reconstruct:
+                        if not modified_canvas and getattr(self, '_bg_live', None) is None and hasattr(self, 'canvas'):
+                            self.canvas.draw()
+                        modified_canvas = True
+                        arr = self._composite_live_particles_into_rgba(arr, frame_meta)
+
+                    im = Image.fromarray(arr[:, :, :3])
+                    palettized_frames.append(im.quantize(colors=256, method=Image.Quantize.FASTOCTREE))
+
+                    pct = int(((i + 1) / (total + 1)) * 100)
+                    progress.setValue(i + 1)
+                    progress.setLabelText(f"Processing frame {i+1} of {total} ({pct}%)...")
+                    self.lbl_status.setText(f"Saving GIF: {i+1}/{total} ({pct}%)...")
+                    QApplication.processEvents()
+            else:
+                # Full GIF reconstruction from simulation / particle history when Record Frames was not checked
+                modified_canvas = True
+                if hasattr(self, '_is_in_sweep_mode') and self._is_in_sweep_mode() and hasattr(self, '_render_sweep_scenario_snapshot'):
+                    scen_idx = (
+                        self.combo_sweep_scenario.currentIndex() + 1
+                        if hasattr(self, 'combo_sweep_scenario') and self.combo_sweep_scenario is not None and self.combo_sweep_scenario.count() > 0
+                        else getattr(self, 'sweep_current_idx', 0) + 1
+                    )
+                    self._render_sweep_scenario_snapshot(scen_idx)
+                x_data_ebs = self._get_plot_x_data('ebs') if hasattr(self, '_get_plot_x_data') else list(getattr(self, 'iter_history', []))
+                x_data_div = self._get_plot_x_data('div') if hasattr(self, '_get_plot_x_data') else list(getattr(self, 'iter_history', []))
+                n_hist = len(getattr(self, 'iter_history', []))
+
+                for i, frame_meta in enumerate(reconstruct_frames):
+                    if progress.wasCanceled():
+                        cancelled = True
+                        break
+
+                    h_idx = min(int(frame_meta.get('hist_idx', i)), max(0, n_hist - 1)) if n_hist > 0 else -1
+                    if h_idx >= 0:
+                        if hasattr(self, 'line_ebs') and len(x_data_ebs) > h_idx and len(self.ebs_history) > h_idx:
+                            self.line_ebs.set_data(x_data_ebs[:h_idx + 1], self.ebs_history[:h_idx + 1])
+                        if hasattr(self, 'line_div') and len(x_data_div) > h_idx and len(self.div_history) > h_idx:
+                            self.line_div.set_data(x_data_div[:h_idx + 1], self.div_history[:h_idx + 1])
+                        if hasattr(self, 'line_div_mid') and len(x_data_div) > h_idx and len(self.div_mid_history) > h_idx:
+                            self.line_div_mid.set_data(x_data_div[:h_idx + 1], self.div_mid_history[:h_idx + 1])
+                        cur_it = self.iter_history[h_idx]
+                        if hasattr(self, '_update_ebs_scroll_range'):
+                            self._update_ebs_scroll_range(cur_it)
+                        if hasattr(self, '_update_div_scroll_range'):
+                            self._update_div_scroll_range(cur_it)
+
+                    self._apply_scatter_particles_for_gif(frame_meta)
+                    self.canvas.draw()
+                    arr = self._get_canvas_rgba()
+                    im = Image.fromarray(arr[:, :, :3])
+                    palettized_frames.append(im.quantize(colors=256, method=Image.Quantize.FASTOCTREE))
+
+                    pct = int(((i + 1) / (total + 1)) * 100)
+                    progress.setValue(i + 1)
+                    progress.setLabelText(f"Reconstructing frame {i+1} of {total} ({pct}%)...")
+                    self.lbl_status.setText(f"Reconstructing GIF: {i+1}/{total} ({pct}%)...")
+                    QApplication.processEvents()
 
             if not cancelled and palettized_frames:
                 progress.setLabelText("Finalizing & writing GIF to disk (98%)...")
@@ -337,6 +673,18 @@ class ExportMixin:
                 QMessageBox.information(self, "Cancelled", "GIF export was cancelled.")
             else:
                 self.recorded_frames.clear()
+                if hasattr(self, '_recorded_frame_particles'):
+                    self._recorded_frame_particles.clear()
+                if hasattr(self, '_is_in_sweep_mode') and self._is_in_sweep_mode():
+                    scen_idx = (
+                        self.combo_sweep_scenario.currentIndex() + 1
+                        if hasattr(self, 'combo_sweep_scenario') and self.combo_sweep_scenario is not None and self.combo_sweep_scenario.count() > 0
+                        else getattr(self, 'sweep_current_idx', 0) + 1
+                    )
+                    if hasattr(self, '_sweep_recorded_frames') and isinstance(self._sweep_recorded_frames, dict):
+                        self._sweep_recorded_frames.pop(scen_idx, None)
+                    if hasattr(self, '_sweep_recorded_particles') and isinstance(self._sweep_recorded_particles, dict):
+                        self._sweep_recorded_particles.pop(scen_idx, None)
                 self.chk_record.setChecked(False)
                 self.chk_record.setText("Record Frames (0)")
                 self.lbl_status.setText(f"GIF saved: {file_name}")
@@ -345,6 +693,34 @@ class ExportMixin:
             self.lbl_status.setText("GIF save failed.")
             QMessageBox.critical(self, "Error", f"GIF save failed:\n{e}")
         finally:
+            if modified_canvas:
+                try:
+                    if getattr(self, 'scat_prim', None) is not None:
+                        self.scat_prim.set_offsets(saved_prim_off)
+                        self.scat_prim.set_array(saved_prim_arr)
+                    if getattr(self, 'scat_cex', None) is not None:
+                        self.scat_cex.set_offsets(saved_cex_off)
+                        self.scat_cex.set_array(saved_cex_arr)
+                    if getattr(self, 'scat_elec', None) is not None:
+                        self.scat_elec.set_offsets(saved_elec_off)
+                    if saved_ebs_data is not None and hasattr(self, 'line_ebs'):
+                        self.line_ebs.set_data(*saved_ebs_data)
+                    if saved_div_data is not None and hasattr(self, 'line_div'):
+                        self.line_div.set_data(*saved_div_data)
+                    if saved_div_mid_data is not None and hasattr(self, 'line_div_mid'):
+                        self.line_div_mid.set_data(*saved_div_mid_data)
+                    if saved_ebs_xlim is not None and hasattr(self, 'ax_ebs'):
+                        self.ax_ebs.set_xlim(*saved_ebs_xlim)
+                    if saved_ebs_ylim is not None and hasattr(self, 'ax_ebs'):
+                        self.ax_ebs.set_ylim(*saved_ebs_ylim)
+                    if saved_div_xlim is not None and hasattr(self, 'ax_div'):
+                        self.ax_div.set_xlim(*saved_div_xlim)
+                    if saved_div_ylim is not None and hasattr(self, 'ax_div'):
+                        self.ax_div.set_ylim(*saved_div_ylim)
+                    if hasattr(self, 'canvas'):
+                        self.canvas.draw()
+                except Exception:
+                    pass
             progress.close()
             self.sim_isRunning = was_running
 

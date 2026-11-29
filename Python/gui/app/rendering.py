@@ -259,18 +259,22 @@ class RenderingMixin:
                 self.plume_mesh_window.update_plot(self.sim)
 
         if self.scat_prim is not None and self.scat_cex is not None:
-            self.scat_prim.set_offsets(snap['prim_xy'])
-            self.scat_cex.set_offsets(snap['cex_xy'])
-            self.scat_elec.set_offsets(snap['elec_xy'])
-            self._last_prim_xy = snap['prim_xy']
-            self._last_cex_xy = snap['cex_xy']
-            self._last_elec_xy = snap['elec_xy']
+            hide_live_ptcls = getattr(self, 'scatter_limit', 2000) is None
+            live_prim_xy = np.empty((0, 2)) if hide_live_ptcls else snap['prim_xy']
+            live_cex_xy  = np.empty((0, 2)) if hide_live_ptcls else snap['cex_xy']
+            live_elec_xy = np.empty((0, 2)) if hide_live_ptcls else snap['elec_xy']
+            e_prim_eV = np.empty(0) if hide_live_ptcls else snap['e_prim_eV']
+            e_cex_eV  = np.empty(0) if hide_live_ptcls else snap['e_cex_eV']
 
-            e_prim_eV = snap['e_prim_eV']
-            e_cex_eV  = snap['e_cex_eV']
+            self.scat_prim.set_offsets(live_prim_xy)
+            self.scat_cex.set_offsets(live_cex_xy)
+            self.scat_elec.set_offsets(live_elec_xy)
+            self._last_prim_xy = live_prim_xy
+            self._last_cex_xy = live_cex_xy
+            self._last_elec_xy = live_elec_xy
             self._last_e_prim_eV = e_prim_eV
             self._last_e_cex_eV = e_cex_eV
-            self._last_e_elec_eV = snap.get('e_elec_eV', np.empty(0))
+            self._last_e_elec_eV = np.empty(0) if hide_live_ptcls else snap.get('e_elec_eV', np.empty(0))
 
             energy_min = float('inf')
             energy_max = float('-inf')
@@ -279,11 +283,15 @@ class RenderingMixin:
                 self.scat_prim.set_array(e_prim_eV)
                 energy_min = min(energy_min, float(np.min(e_prim_eV)))
                 energy_max = max(energy_max, float(np.max(e_prim_eV)))
+            else:
+                self.scat_prim.set_array(np.empty(0))
 
             if len(e_cex_eV) > 0:
                 self.scat_cex.set_array(e_cex_eV)
                 energy_min = min(energy_min, float(np.min(e_cex_eV)))
                 energy_max = max(energy_max, float(np.max(e_cex_eV)))
+            else:
+                self.scat_cex.set_array(np.empty(0))
 
             if energy_min != float('inf'):
                 if energy_max <= energy_min:
@@ -384,6 +392,8 @@ class RenderingMixin:
                 self.substep_history_iter.clear()
                 self.substep_history_ion.clear()
                 self.substep_history_e.clear()
+            if hasattr(self, '_gif_frame_history'):
+                self._gif_frame_history.clear()
             if getattr(self, 'density_window', None):
                 self.density_window.reset_accumulator()
 
@@ -587,8 +597,56 @@ class RenderingMixin:
         else:
             self.canvas.draw_idle()
 
+        gif_ptcls = self._extract_gif_particles_from_snap(snap)
+        self._last_gif_ptcls = gif_ptcls
+        if not hasattr(self, '_gif_frame_history'):
+            self._gif_frame_history = []
+        if len(self._gif_frame_history) == 0:
+            self._gif_iter_stride = 1
+        iter_stride = max(1, int(getattr(self, '_gif_iter_stride', 1)))
+        cur_it = int(snap['iteration'])
+        last_rec_it = self._gif_frame_history[-1].get('iteration', -999999) if self._gif_frame_history else -999999
+        entry = {
+            'iteration': cur_it,
+            'hist_idx': max(0, len(self.iter_history) - 1),
+            **gif_ptcls,
+        }
+        if (cur_it - last_rec_it) >= iter_stride or not self.sim_isRunning:
+            if not self._gif_frame_history or last_rec_it != cur_it:
+                self._gif_frame_history.append(entry)
+                if len(self._gif_frame_history) > 120:
+                    self._gif_frame_history[:] = self._gif_frame_history[::2]
+                    first_it = self._gif_frame_history[0].get('iteration', 0)
+                    self._gif_iter_stride = max(iter_stride * 2, (cur_it - first_it) // max(1, len(self._gif_frame_history)))
+            else:
+                self._gif_frame_history[-1] = entry
+
         if self.chk_record.isChecked():
-            self.recorded_frames.append(self.canvas.grab())
+            qpix = self.canvas.grab()
+            if not hasattr(self, '_recorded_frame_particles'):
+                self._recorded_frame_particles = []
+            if len(self._recorded_frame_particles) != len(self.recorded_frames):
+                self._recorded_frame_particles = [
+                    getattr(f, '_gif_particle_data', None) for f in self.recorded_frames
+                ]
+            frame_meta = {
+                **gif_ptcls,
+                'bg_live': getattr(self, '_bg_live', None),
+            }
+            try:
+                qpix._gif_particle_data = frame_meta
+            except Exception:
+                pass
+            self.recorded_frames.append(qpix)
+            self._recorded_frame_particles.append(frame_meta)
+            if is_in_sweep:
+                scen_idx_rec = getattr(self, 'sweep_current_idx', 0) + 1
+                if not hasattr(self, '_sweep_recorded_frames') or not isinstance(self._sweep_recorded_frames, dict):
+                    self._sweep_recorded_frames = {}
+                if not hasattr(self, '_sweep_recorded_particles') or not isinstance(self._sweep_recorded_particles, dict):
+                    self._sweep_recorded_particles = {}
+                self._sweep_recorded_frames[scen_idx_rec] = list(self.recorded_frames)
+                self._sweep_recorded_particles[scen_idx_rec] = list(self._recorded_frame_particles)
             self.chk_record.setText(f"Record Frames ({len(self.recorded_frames)})")
 
         if self.sim_isRunning:
@@ -603,6 +661,96 @@ class RenderingMixin:
         if getattr(self, 'sweep_mode_armed', False) or getattr(self, 'is_sweep_active', False):
             if hasattr(self, '_update_sweep_scenario_combo_items'):
                 self._update_sweep_scenario_combo_items()
+
+    def _extract_gif_particles_from_snap(self, snap=None, max_pts=100000):
+        """Return a dict with full particle positions and energies (up to 100k) for GIF reconstruction even when particles are hidden or subsampled in the GUI."""
+        prim_xy = np.empty((0, 2))
+        cex_xy = np.empty((0, 2))
+        elec_xy = np.empty((0, 2))
+        e_prim_eV = np.empty(0)
+        e_cex_eV = np.empty(0)
+
+        if isinstance(snap, dict):
+            p_cand = snap.get('gif_prim_xy')
+            if p_cand is None or len(p_cand) == 0:
+                p_cand = snap.get('prim_xy')
+            c_cand = snap.get('gif_cex_xy')
+            if c_cand is None or len(c_cand) == 0:
+                c_cand = snap.get('cex_xy')
+            e_cand = snap.get('gif_elec_xy')
+            if e_cand is None or len(e_cand) == 0:
+                e_cand = snap.get('elec_xy')
+            ep_cand = snap.get('gif_e_prim_eV')
+            if ep_cand is None or len(ep_cand) == 0:
+                ep_cand = snap.get('e_prim_eV')
+            ec_cand = snap.get('gif_e_cex_eV')
+            if ec_cand is None or len(ec_cand) == 0:
+                ec_cand = snap.get('e_cex_eV')
+
+            if p_cand is not None and len(p_cand) > 0:
+                prim_xy = p_cand
+            if c_cand is not None and len(c_cand) > 0:
+                cex_xy = c_cand
+            if e_cand is not None and len(e_cand) > 0:
+                elec_xy = e_cand
+            if ep_cand is not None and len(ep_cand) > 0:
+                e_prim_eV = ep_cand
+            if ec_cand is not None and len(ec_cand) > 0:
+                e_cex_eV = ec_cand
+
+        # Fallback: extract directly from self.sim if snap did not contain particles
+        has_ptcls = (len(prim_xy) > 0) or (len(cex_xy) > 0) or (len(elec_xy) > 0)
+        sim = getattr(self, 'sim', None)
+        if not has_ptcls and sim is not None:
+            num_p = int(getattr(sim, 'num_p', 0) or 0)
+            num_e = int(getattr(sim, 'num_e', 0) or 0)
+            m_ion = float(getattr(sim, 'm_ion', 2.18e-25) or 2.18e-25)
+            q = float(getattr(sim, 'q', 1.602e-19) or 1.602e-19)
+            if num_p > 0 and hasattr(sim, 'p_x') and hasattr(sim, 'p_y'):
+                stride_p = max(1, math.ceil(num_p / max_pts))
+                sl_p = slice(0, num_p, stride_p)
+                p_isCEX = sim.p_isCEX[sl_p].copy() if hasattr(sim, 'p_isCEX') else np.zeros(len(sim.p_x[sl_p]), dtype=bool)
+                px = sim.p_x[sl_p].copy()
+                py = sim.p_y[sl_p].copy()
+                pvx = sim.p_vx[sl_p].copy() if hasattr(sim, 'p_vx') else np.zeros_like(px)
+                pvy = sim.p_vy[sl_p].copy() if hasattr(sim, 'p_vy') else np.zeros_like(px)
+                pvz = sim.p_vz[sl_p].copy() if hasattr(sim, 'p_vz') else np.zeros_like(px)
+                prim_m = ~p_isCEX
+                cex_m = p_isCEX
+                if np.any(prim_m):
+                    prim_xy = np.column_stack((px[prim_m], py[prim_m]))
+                    e_prim_eV = (0.5 * m_ion * (pvx[prim_m]**2 + pvy[prim_m]**2 + pvz[prim_m]**2)) / q
+                if np.any(cex_m):
+                    cex_xy = np.column_stack((px[cex_m], py[cex_m]))
+                    e_cex_eV = (0.5 * m_ion * (pvx[cex_m]**2 + pvy[cex_m]**2 + pvz[cex_m]**2)) / q
+            if num_e > 0 and hasattr(sim, 'e_x') and hasattr(sim, 'e_y'):
+                stride_e = max(1, math.ceil(num_e / max_pts))
+                sl_e = slice(0, num_e, stride_e)
+                elec_xy = np.column_stack((sim.e_x[sl_e].copy(), sim.e_y[sl_e].copy()))
+            has_ptcls = (len(prim_xy) > 0) or (len(cex_xy) > 0) or (len(elec_xy) > 0)
+
+        live_hidden = getattr(self, 'scatter_limit', 2000) is None
+        if not live_hidden and isinstance(snap, dict):
+            live_p = snap.get('prim_xy', [])
+            live_c = snap.get('cex_xy', [])
+            live_e = snap.get('elec_xy', [])
+            if (
+                (len(live_p) == 0 and len(live_c) == 0 and len(live_e) == 0 and has_ptcls)
+                or len(prim_xy) > len(live_p)
+                or len(cex_xy) > len(live_c)
+                or len(elec_xy) > len(live_e)
+            ):
+                live_hidden = True
+
+        return {
+            'prim_xy': prim_xy,
+            'cex_xy': cex_xy,
+            'elec_xy': elec_xy,
+            'e_prim_eV': e_prim_eV,
+            'e_cex_eV': e_cex_eV,
+            'has_particles': has_ptcls,
+            'hidden_in_gui': live_hidden,
+        }
 
     def _on_canvas_draw(self, event=None):
         """Post-draw hook: capture background and draw animated particle scatter artists so ax_live is never empty."""

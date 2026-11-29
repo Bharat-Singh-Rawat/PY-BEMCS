@@ -112,6 +112,8 @@ class DigitalTwinApp(
             'type': True,
         }
         self.recorded_frames = []
+        self._recorded_frame_particles = []
+        self._gif_frame_history = []
         self.tracking_buffer = []
         self.iedf_window = None
         self.ppc_window  = None

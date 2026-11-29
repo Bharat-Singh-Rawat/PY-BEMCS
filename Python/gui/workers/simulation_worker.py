@@ -41,6 +41,8 @@ class SimulationWorker(QThread):
 
     # Maximum particles sent to scatter plots when no runtime override is active
     MAX_SCATTER = 2000
+    # Maximum particles extracted for GIF reconstruction (all particles up to 100k)
+    GIF_MAX_SCATTER = 100000
 
     # Runtime scatter limit — set by the GUI Settings dialog:
     #   None  -> hide all particles (display nothing)
@@ -201,6 +203,61 @@ class SimulationWorker(QThread):
         else:
             e_elec_eV = np.empty(0, dtype=np.float32)
 
+        # Full particle sample (up to GIF_MAX_SCATTER = 100k) for GIF reconstruction
+        gif_lim = self.GIF_MAX_SCATTER
+        need_separate_gif_extract = (
+            scatter_limit is None
+            or (eff_limit and eff_limit < gif_lim and (num_p > eff_limit or num_e > eff_limit))
+        )
+        if need_separate_gif_extract:
+            if num_p > 0:
+                if num_p <= gif_lim:
+                    g_isCEX = self.sim.p_isCEX[:num_p].copy()
+                    g_px = self.sim.p_x[:num_p].copy()
+                    g_py = self.sim.p_y[:num_p].copy()
+                    g_pvx = self.sim.p_vx[:num_p].copy()
+                    g_pvy = self.sim.p_vy[:num_p].copy()
+                    g_pvz = self.sim.p_vz[:num_p].copy()
+                else:
+                    g_stride_p = max(1, num_p // gif_lim)
+                    g_sl_p = slice(0, num_p, g_stride_p)
+                    g_isCEX = self.sim.p_isCEX[g_sl_p].copy()
+                    g_px = self.sim.p_x[g_sl_p].copy()
+                    g_py = self.sim.p_y[g_sl_p].copy()
+                    g_pvx = self.sim.p_vx[g_sl_p].copy()
+                    g_pvy = self.sim.p_vy[g_sl_p].copy()
+                    g_pvz = self.sim.p_vz[g_sl_p].copy()
+                g_prim_m = ~g_isCEX
+                g_cex_m = g_isCEX
+                gif_prim_xy = np.column_stack((g_px[g_prim_m], g_py[g_prim_m])) if np.any(g_prim_m) else np.empty((0, 2))
+                gif_cex_xy = np.column_stack((g_px[g_cex_m], g_py[g_cex_m])) if np.any(g_cex_m) else np.empty((0, 2))
+                gif_e_prim_eV = (0.5 * m_ion * (g_pvx[g_prim_m]**2 + g_pvy[g_prim_m]**2 + g_pvz[g_prim_m]**2)) / q if np.any(g_prim_m) else np.empty(0)
+                gif_e_cex_eV = (0.5 * m_ion * (g_pvx[g_cex_m]**2 + g_pvy[g_cex_m]**2 + g_pvz[g_cex_m]**2)) / q if np.any(g_cex_m) else np.empty(0)
+            else:
+                gif_prim_xy = np.empty((0, 2))
+                gif_cex_xy = np.empty((0, 2))
+                gif_e_prim_eV = np.empty(0)
+                gif_e_cex_eV = np.empty(0)
+
+            if num_e > 0:
+                if num_e <= gif_lim:
+                    g_ex = self.sim.e_x[:num_e].copy()
+                    g_ey = self.sim.e_y[:num_e].copy()
+                else:
+                    g_stride_e = max(1, num_e // gif_lim)
+                    g_sl_e = slice(0, num_e, g_stride_e)
+                    g_ex = self.sim.e_x[g_sl_e].copy()
+                    g_ey = self.sim.e_y[g_sl_e].copy()
+                gif_elec_xy = np.column_stack((g_ex, g_ey))
+            else:
+                gif_elec_xy = np.empty((0, 2))
+        else:
+            gif_prim_xy = prim_xy
+            gif_cex_xy = cex_xy
+            gif_elec_xy = elec_xy
+            gif_e_prim_eV = e_prim_eV
+            gif_e_cex_eV = e_cex_eV
+
         # IEDF Window Data (Only extracted when window is actively open)
         iedf_open = params.get('iedf_visible', False)
         if iedf_open and num_p > 0:
@@ -279,6 +336,11 @@ class SimulationWorker(QThread):
             'e_prim_eV':           e_prim_eV,
             'e_cex_eV':            e_cex_eV,
             'e_elec_eV':           e_elec_eV,
+            'gif_prim_xy':         gif_prim_xy,
+            'gif_cex_xy':          gif_cex_xy,
+            'gif_elec_xy':         gif_elec_xy,
+            'gif_e_prim_eV':       gif_e_prim_eV,
+            'gif_e_cex_eV':        gif_e_cex_eV,
             'prim_mask':           prim_mask,
             'cex_mask':            cex_mask,
             # Particle arrays (supplied on-demand for IEDF window)

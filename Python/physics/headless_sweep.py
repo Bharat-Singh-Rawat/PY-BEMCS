@@ -368,9 +368,11 @@ def run_single_sweep_scenario_worker(payload: dict) -> dict:
     low_ppc_cells_hist = []
     T_hists = {i: [] for i in range(n_grids)}
     tracking_buffer = []
+    gif_frame_history = []
     last_tracked_iter = -1
     last_valid_div = 0.0
     last_valid_div_mid = 0.0
+    eff_extract_limit = 100000
 
     init_state = {
         "status": "running",
@@ -438,7 +440,7 @@ def run_single_sweep_scenario_worker(payload: dict) -> dict:
             scenario_timer.pause()
             t_pause_start = get_active_clock()
             try:
-                prim_xy, e_prim, cex_xy, e_cex, elec_xy = extract_display_particles(sim, scatter_limit)
+                prim_xy, e_prim, cex_xy, e_cex, elec_xy = extract_display_particles(sim, eff_extract_limit)
             except Exception:
                 pass
             if _is_tracking_particles() and last_tracked_iter != scenario_iters:
@@ -459,6 +461,7 @@ def run_single_sweep_scenario_worker(payload: dict) -> dict:
             paused_state["cex_xy"] = cex_xy
             paused_state["e_cex_eV"] = e_cex
             paused_state["elec_xy"] = elec_xy
+            paused_state["gif_frame_history"] = list(gif_frame_history)
             paused_state["T_grids"] = [float(t) for t in getattr(sim, 'T_grids', [])]
             paused_state["Tmap"] = sim.Tmap.copy() if getattr(sim, 'Tmap', None) is not None else None
             paused_state["mask_grids"] = [m.copy() for m in getattr(sim, 'mask_grids', [])] if getattr(sim, 'mask_grids', None) else []
@@ -571,11 +574,27 @@ def run_single_sweep_scenario_worker(payload: dict) -> dict:
                 except Exception:
                     is_active_view = False
 
-            if is_active_view:
+            if is_active_view or (scenario_iters % 20 == 0 or scenario_iters <= 5):
                 try:
-                    prim_xy, e_prim, cex_xy, e_cex, elec_xy, e_elec = extract_display_particles(sim, scatter_limit, return_electron_energy=True)
+                    prim_xy, e_prim, cex_xy, e_cex, elec_xy, e_elec = extract_display_particles(sim, eff_extract_limit, return_electron_energy=True)
                 except Exception:
                     pass
+
+            if scenario_iters % 20 == 0 or scenario_iters <= 5:
+                has_g_ptcls = (len(prim_xy) > 0) or (len(cex_xy) > 0) or (len(elec_xy) > 0)
+                gif_frame_history.append({
+                    'iteration': scenario_iters,
+                    'hist_idx': max(0, len(iter_hist) - 1),
+                    'prim_xy': prim_xy.copy(),
+                    'cex_xy': cex_xy.copy(),
+                    'elec_xy': elec_xy.copy(),
+                    'e_prim_eV': e_prim.copy(),
+                    'e_cex_eV': e_cex.copy(),
+                    'has_particles': has_g_ptcls,
+                    'hidden_in_gui': True,
+                })
+                if len(gif_frame_history) > 100:
+                    gif_frame_history[:] = gif_frame_history[::2]
 
             t_us = t_sim_s * 1e6
             cur_comp_time = scenario_timer.get_duration()
@@ -661,6 +680,7 @@ def run_single_sweep_scenario_worker(payload: dict) -> dict:
                 "damage_map": sim.damage_map.copy() if getattr(sim, 'damage_map', None) is not None else None,
                 "eroded_depth": sim.eroded_depth.copy() if getattr(sim, 'eroded_depth', None) is not None else None,
                 "ion_current_history": list(ion_current_avg_hist if ion_current_avg_hist else ion_current_hist),
+                "gif_frame_history": list(gif_frame_history),
             }
             if status_dict is not None and trk_file is None:
                 run_state["tracking_buffer"] = list(tracking_buffer)
@@ -716,9 +736,22 @@ def run_single_sweep_scenario_worker(payload: dict) -> dict:
     # Extract final particles and metrics
     e_elec = np.empty(0, dtype=np.float32)
     try:
-        prim_xy, e_prim, cex_xy, e_cex, elec_xy, e_elec = extract_display_particles(sim, scatter_limit, return_electron_energy=True)
+        prim_xy, e_prim, cex_xy, e_cex, elec_xy, e_elec = extract_display_particles(sim, eff_extract_limit, return_electron_energy=True)
     except Exception:
         pass
+    has_g_ptcls = (len(prim_xy) > 0) or (len(cex_xy) > 0) or (len(elec_xy) > 0)
+    if not gif_frame_history or gif_frame_history[-1].get('iteration') != scenario_iters:
+        gif_frame_history.append({
+            'iteration': scenario_iters,
+            'hist_idx': max(0, len(iter_hist) - 1),
+            'prim_xy': prim_xy.copy(),
+            'cex_xy': cex_xy.copy(),
+            'elec_xy': elec_xy.copy(),
+            'e_prim_eV': e_prim.copy(),
+            'e_cex_eV': e_cex.copy(),
+            'has_particles': has_g_ptcls,
+            'hidden_in_gui': True,
+        })
 
     if _is_tracking_particles() and last_tracked_iter != scenario_iters and scenario_iters > 0:
         try:
@@ -801,6 +834,7 @@ def run_single_sweep_scenario_worker(payload: dict) -> dict:
         "active_cells_history": list(active_cells_hist),
         "low_ppc_cells_history": list(low_ppc_cells_hist),
         "T_histories": {k: list(v) for k, v in T_hists.items()},
+        "gif_frame_history": list(gif_frame_history),
         **grid_temps_dict,
     }
 
@@ -890,6 +924,7 @@ def run_single_sweep_scenario_worker(payload: dict) -> dict:
         "damage_map": sim.damage_map.copy() if getattr(sim, 'damage_map', None) is not None else None,
         "eroded_depth": sim.eroded_depth.copy() if getattr(sim, 'eroded_depth', None) is not None else None,
         "ion_current_history": list(ion_current_avg_hist if ion_current_avg_hist else ion_current_hist),
+        "gif_frame_history": list(gif_frame_history),
         "result_row": res_row,
     }
     if status_dict is not None and trk_file is None:

@@ -48,6 +48,23 @@ class DialogsMixin:
                 cur_idx = self.combo_sweep_scenario.currentIndex()
                 if cur_idx >= 0:
                     self._render_sweep_scenario_snapshot(cur_idx + 1)
+            elif hasattr(self, 'scat_prim') and self.scat_prim is not None:
+                import numpy as np
+                if new_limit is None:
+                    self.scat_prim.set_offsets(np.empty((0, 2)))
+                    self.scat_cex.set_offsets(np.empty((0, 2)))
+                    self.scat_elec.set_offsets(np.empty((0, 2)))
+                elif hasattr(self, '_extract_gif_particles_from_snap'):
+                    ptcls = getattr(self, '_last_gif_ptcls', None) or self._extract_gif_particles_from_snap(None)
+                    self.scat_prim.set_offsets(ptcls.get('prim_xy', np.empty((0, 2))))
+                    self.scat_cex.set_offsets(ptcls.get('cex_xy', np.empty((0, 2))))
+                    self.scat_elec.set_offsets(ptcls.get('elec_xy', np.empty((0, 2))))
+                    if len(ptcls.get('e_prim_eV', [])) > 0:
+                        self.scat_prim.set_array(ptcls['e_prim_eV'])
+                    if len(ptcls.get('e_cex_eV', [])) > 0:
+                        self.scat_cex.set_array(ptcls['e_cex_eV'])
+                if hasattr(self, 'canvas'):
+                    self.canvas.draw_idle()
 
             new_diag_ms = dialog.get_diag_interval_ms()
             self._DIAG_MIN_INTERVAL_MS = new_diag_ms

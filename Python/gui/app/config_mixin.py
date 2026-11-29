@@ -1003,6 +1003,7 @@ class ConfigMixin:
             params['user_overrode_neut_x'] = False
         params['twiss_n_sigma'] = getattr(self, 'twiss_n_sigma', 1.0)
         params['iedf_visible'] = bool(getattr(self, 'iedf_window', None) and self.iedf_window.isVisible())
+        params['record_frames'] = bool(getattr(self, 'chk_record', None) and self.chk_record.isChecked())
         params['scatter_limit'] = getattr(self, 'scatter_limit', getattr(getattr(self, '_sim_worker', None), '_scatter_limit', 2000))
         up_settings = getattr(self, 'upstream_gap_settings', None)
         params['upstream_gap_settings'] = copy.deepcopy(up_settings) if isinstance(up_settings, dict) else None

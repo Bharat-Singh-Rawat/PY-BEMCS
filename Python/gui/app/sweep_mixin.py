@@ -119,7 +119,7 @@ class SweepMixin:
                 st["steady_state_reached"] = res_row["steady_state_reached"]
             if "saddle_potential_V" not in st and "saddle_potential_V" in res_row:
                 st["saddle_potential_V"] = res_row["saddle_potential_V"]
-            for hk in ("iter_history", "time_history", "div_history", "div_mid_history", "ebs_history", "transparency_history", "ion_current_exit_history", "ion_current_exit_avg_history", "transmitted_ions_history", "active_cells_history", "low_ppc_cells_history", "T_histories"):
+            for hk in ("iter_history", "time_history", "div_history", "div_mid_history", "ebs_history", "transparency_history", "ion_current_exit_history", "ion_current_exit_avg_history", "transmitted_ions_history", "active_cells_history", "low_ppc_cells_history", "T_histories", "gif_frame_history"):
                 if not st.get(hk) and res_row.get(hk):
                     st[hk] = list(res_row[hk]) if isinstance(res_row[hk], list) else dict(res_row[hk])
         return status_dict
@@ -186,6 +186,21 @@ class SweepMixin:
         if ptcl_data is not None and ptcl_data.size > 0:
             self._sweep_tracking_buffers.setdefault(scen_idx, []).append(ptcl_data)
 
+        if not hasattr(self, '_sweep_gif_histories') or not isinstance(self._sweep_gif_histories, dict):
+            self._sweep_gif_histories = {}
+        if len(h["iter_history"]) <= 1:
+            self._sweep_gif_histories[scen_idx] = []
+        if hasattr(self, '_extract_gif_particles_from_snap'):
+            gif_ptcls = self._extract_gif_particles_from_snap(snap)
+            hist_list = self._sweep_gif_histories.setdefault(scen_idx, [])
+            hist_list.append({
+                'iteration': snap['iteration'],
+                'hist_idx': max(0, len(h["iter_history"]) - 1),
+                **gif_ptcls,
+            })
+            if len(hist_list) > 120:
+                hist_list[:] = hist_list[::2]
+
         cfg = getattr(self, 'sweep_config', {}) or {}
         values = cfg.get("values", [])
         param_val = values[scen_idx - 1] if 0 <= (scen_idx - 1) < len(values) else 0.0
@@ -213,11 +228,11 @@ class SweepMixin:
             "div_mid": div_mid_val,
             "exit_ion_current_A": float(snap['exit_ion_current_step']),
             "transparency": float(transparency),
-            "prim_xy": snap.get('prim_xy', np.empty((0, 2))),
-            "e_prim_eV": snap.get('e_prim_eV', np.empty(0)),
-            "cex_xy": snap.get('cex_xy', np.empty((0, 2))),
-            "e_cex_eV": snap.get('e_cex_eV', np.empty(0)),
-            "elec_xy": snap.get('elec_xy', np.empty((0, 2))),
+            "prim_xy": snap.get('gif_prim_xy', snap.get('prim_xy', np.empty((0, 2)))),
+            "e_prim_eV": snap.get('gif_e_prim_eV', snap.get('e_prim_eV', np.empty(0))),
+            "cex_xy": snap.get('gif_cex_xy', snap.get('cex_xy', np.empty((0, 2)))),
+            "e_cex_eV": snap.get('gif_e_cex_eV', snap.get('e_cex_eV', np.empty(0))),
+            "elec_xy": snap.get('gif_elec_xy', snap.get('elec_xy', np.empty((0, 2)))),
             "e_elec_eV": snap.get('e_elec_eV', np.empty(0)),
             "iter_history": list(h["iter_history"]),
             "time_history": list(h["time_history"]),
@@ -272,6 +287,7 @@ class SweepMixin:
             "plume_dx_history": list(getattr(sim, 'plume_dx_history', [])),
             "zone_history_dx": {k: list(v) for k, v in getattr(sim, 'zone_history_dx', {}).items()},
             "zone_configs": getattr(sim, 'zone_configs', None),
+            "gif_frame_history": list(getattr(self, '_sweep_gif_histories', {}).get(scen_idx, [])),
         }
 
     def _get_sweep_scenario_tracking_buffer(self, scenario_idx: int) -> list:
@@ -413,6 +429,26 @@ class SweepMixin:
                 self.T_histories = {i: [] for i in range(n_grids)}
 
         self.tracking_buffer = self._get_sweep_scenario_tracking_buffer(scenario_idx)
+
+        if not hasattr(self, '_sweep_gif_histories') or not isinstance(self._sweep_gif_histories, dict):
+            self._sweep_gif_histories = {}
+        scen_gif_hist = info.get("gif_frame_history")
+        if isinstance(scen_gif_hist, list) and len(scen_gif_hist) > 0:
+            self._sweep_gif_histories[scenario_idx] = list(scen_gif_hist)
+            self._gif_frame_history = list(scen_gif_hist)
+        elif scenario_idx in self._sweep_gif_histories and len(self._sweep_gif_histories[scenario_idx]) > 0:
+            self._gif_frame_history = list(self._sweep_gif_histories[scenario_idx])
+        else:
+            self._gif_frame_history = []
+
+        if hasattr(self, '_sweep_recorded_frames') and isinstance(self._sweep_recorded_frames, dict):
+            scen_rec = self._sweep_recorded_frames.get(scenario_idx)
+            if isinstance(scen_rec, list) and len(scen_rec) > 0:
+                self.recorded_frames = list(scen_rec)
+                scen_rec_meta = getattr(self, '_sweep_recorded_particles', {}).get(scenario_idx, [])
+                self._recorded_frame_particles = list(scen_rec_meta)
+                if hasattr(self, 'chk_record') and self.chk_record is not None:
+                    self.chk_record.setText(f"Record Frames ({len(self.recorded_frames)})")
 
     def _sync_selected_sweep_scenario_for_export(self):
         """Ensure history series and tracking_buffer match the selected sweep scenario right before export."""
@@ -1986,6 +2022,12 @@ class SweepMixin:
         e_cex_eV = info.get("e_cex_eV")
         elec_xy = info.get("elec_xy")
 
+        raw_prim_xy = prim_xy if prim_xy is not None else np.empty((0, 2), dtype=np.float32)
+        raw_e_prim_eV = e_prim_eV if e_prim_eV is not None else np.empty(0, dtype=np.float32)
+        raw_cex_xy = cex_xy if cex_xy is not None else np.empty((0, 2), dtype=np.float32)
+        raw_e_cex_eV = e_cex_eV if e_cex_eV is not None else np.empty(0, dtype=np.float32)
+        raw_elec_xy = elec_xy if elec_xy is not None else np.empty((0, 2), dtype=np.float32)
+
         # Respect active scatter_limit (None = hide all, 0 = all, N = max N)
         scatter_lim = getattr(self, 'scatter_limit', getattr(getattr(self, '_sim_worker', None), '_scatter_limit', 2000))
         if scatter_lim is None:
@@ -2344,6 +2386,66 @@ class SweepMixin:
                 self.canvas.draw_idle()
         elif hasattr(self, 'canvas'):
             self.canvas.draw_idle()
+
+        # Maintain per-scenario GIF particle snapshot and Record Frames capture in Sweep Mode
+        has_raw_ptcls = (len(raw_prim_xy) > 0) or (len(raw_cex_xy) > 0) or (len(raw_elec_xy) > 0)
+        gif_ptcls = {
+            'prim_xy': raw_prim_xy,
+            'cex_xy': raw_cex_xy,
+            'elec_xy': raw_elec_xy,
+            'e_prim_eV': raw_e_prim_eV,
+            'e_cex_eV': raw_e_cex_eV,
+            'has_particles': has_raw_ptcls,
+            'hidden_in_gui': (scatter_lim is None),
+        }
+        self._last_gif_ptcls = gif_ptcls
+
+        if not hasattr(self, '_sweep_gif_histories') or not isinstance(self._sweep_gif_histories, dict):
+            self._sweep_gif_histories = {}
+        info_gif_hist = info.get("gif_frame_history")
+        if isinstance(info_gif_hist, list) and len(info_gif_hist) > 0:
+            self._sweep_gif_histories[scenario_idx] = list(info_gif_hist)
+            self._gif_frame_history = list(info_gif_hist)
+        elif scenario_iter > 0 and has_raw_ptcls:
+            hist_list = self._sweep_gif_histories.setdefault(scenario_idx, [])
+            if not hist_list or hist_list[-1].get('iteration') != scenario_iter:
+                hist_list.append({
+                    'iteration': scenario_iter,
+                    'hist_idx': max(0, len(self.iter_history) - 1),
+                    **gif_ptcls,
+                })
+                if len(hist_list) > 120:
+                    hist_list[:] = hist_list[::2]
+            self._gif_frame_history = list(hist_list)
+
+        is_parallel_running = (
+            hasattr(self, 'parallel_sweep_worker')
+            and self.parallel_sweep_worker is not None
+            and self.parallel_sweep_worker.isRunning()
+        )
+        if is_parallel_running and hasattr(self, 'chk_record') and self.chk_record is not None and self.chk_record.isChecked():
+            if not hasattr(self, '_sweep_last_rec_iter'):
+                self._sweep_last_rec_iter = {}
+            if scenario_iter > 0 and self._sweep_last_rec_iter.get(scenario_idx) != scenario_iter:
+                self._sweep_last_rec_iter[scenario_idx] = scenario_iter
+                qpix = self.canvas.grab()
+                frame_meta = {
+                    **gif_ptcls,
+                    'bg_live': getattr(self, '_bg_live', None),
+                }
+                try:
+                    qpix._gif_particle_data = frame_meta
+                except Exception:
+                    pass
+                if not hasattr(self, '_sweep_recorded_frames') or not isinstance(self._sweep_recorded_frames, dict):
+                    self._sweep_recorded_frames = {}
+                if not hasattr(self, '_sweep_recorded_particles') or not isinstance(self._sweep_recorded_particles, dict):
+                    self._sweep_recorded_particles = {}
+                self._sweep_recorded_frames.setdefault(scenario_idx, []).append(qpix)
+                self._sweep_recorded_particles.setdefault(scenario_idx, []).append(frame_meta)
+                self.recorded_frames = list(self._sweep_recorded_frames[scenario_idx])
+                self._recorded_frame_particles = list(self._sweep_recorded_particles[scenario_idx])
+                self.chk_record.setText(f"Record Frames ({len(self.recorded_frames)})")
 
         # 4. Update PPC Window for the selected scenario if open
         if getattr(self, 'ppc_window', None) and self.ppc_window.isVisible():
@@ -3312,6 +3414,25 @@ class SweepMixin:
         self.sweep_results.append(result_row)
         if not hasattr(self, '_sweep_status_dict'):
             self._sweep_status_dict = {}
+        last_gif_p = getattr(self, '_last_gif_ptcls', {}) or {}
+        fin_prim_xy = getattr(self, '_last_prim_xy', np.empty((0, 2)))
+        if len(fin_prim_xy) == 0 and len(last_gif_p.get('prim_xy', [])) > 0:
+            fin_prim_xy = last_gif_p['prim_xy']
+        fin_e_prim = getattr(self, '_last_e_prim_eV', np.empty(0))
+        if len(fin_e_prim) == 0 and len(last_gif_p.get('e_prim_eV', [])) > 0:
+            fin_e_prim = last_gif_p['e_prim_eV']
+        fin_cex_xy = getattr(self, '_last_cex_xy', np.empty((0, 2)))
+        if len(fin_cex_xy) == 0 and len(last_gif_p.get('cex_xy', [])) > 0:
+            fin_cex_xy = last_gif_p['cex_xy']
+        fin_e_cex = getattr(self, '_last_e_cex_eV', np.empty(0))
+        if len(fin_e_cex) == 0 and len(last_gif_p.get('e_cex_eV', [])) > 0:
+            fin_e_cex = last_gif_p['e_cex_eV']
+        fin_elec_xy = getattr(self, '_last_elec_xy', np.empty((0, 2)))
+        if len(fin_elec_xy) == 0 and len(last_gif_p.get('elec_xy', [])) > 0:
+            fin_elec_xy = last_gif_p['elec_xy']
+        rec_gif_hist = list(getattr(self, '_sweep_gif_histories', {}).get(scenario_idx, getattr(self, '_gif_frame_history', [])))
+        result_row["gif_frame_history"] = rec_gif_hist
+
         self._sweep_status_dict[scenario_idx] = {
             "status": "done",
             "iter": int(scenario_iters),
@@ -3327,12 +3448,13 @@ class SweepMixin:
             "perveance_max": float(p_max),
             "perveance_fraction": float(perv_frac),
             "transparency": float(trans),
-            "prim_xy": getattr(self, '_last_prim_xy', np.empty((0, 2))),
-            "e_prim_eV": getattr(self, '_last_e_prim_eV', np.empty(0)),
-            "cex_xy": getattr(self, '_last_cex_xy', np.empty((0, 2))),
-            "e_cex_eV": getattr(self, '_last_e_cex_eV', np.empty(0)),
-            "elec_xy": getattr(self, '_last_elec_xy', np.empty((0, 2))),
+            "prim_xy": fin_prim_xy,
+            "e_prim_eV": fin_e_prim,
+            "cex_xy": fin_cex_xy,
+            "e_cex_eV": fin_e_cex,
+            "elec_xy": fin_elec_xy,
             "e_elec_eV": getattr(self, '_last_e_elec_eV', np.empty(0)),
+            "gif_frame_history": rec_gif_hist,
             "iter_history": rec_iters,
             "time_history": rec_times,
             "div_history": rec_divs,

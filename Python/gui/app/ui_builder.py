@@ -673,6 +673,7 @@ class UIBuilderMixin:
         export_trk_row.addWidget(self.btn_export_trk_params, 0)
 
         self.chk_record = QCheckBox("Record Frames (0)")
+        self.chk_record.setVisible(False)
         self.btn_save   = QPushButton("Save GIF Animation")
         self.btn_save.clicked.connect(self.save_gif)
 
@@ -692,7 +693,7 @@ class UIBuilderMixin:
         control_layout.addLayout(export_trk_row)
 
         for w in [
-            self.chk_record, self.btn_save,
+            self.btn_save,
             self.lbl_status, self.lbl_temp, self.lbl_material
         ]:
             control_layout.addWidget(w)

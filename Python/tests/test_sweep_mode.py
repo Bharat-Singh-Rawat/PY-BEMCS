@@ -3042,6 +3042,118 @@ class TestSweepMixinAppIntegration(unittest.TestCase):
 
         self.win.exit_sweep(confirm_choice="no")
 
+    def test_gif_reconstruction_with_hidden_particles_single_and_sweep(self):
+        """Verify GIF reconstruction with particles when scatter_limit is None in single and sweep modes."""
+        from PIL import Image
+        from unittest.mock import patch
+        from PyQt5.QtWidgets import QFileDialog, QMessageBox
+        from physics.headless_sweep import run_single_sweep_scenario_worker, read_scenario_state
+
+        self.win.build_domain(force=True)
+        self.win.scatter_limit = None
+        self.win._sim_worker._scatter_limit = None
+
+        cfg = {
+            "param_id": "grid_0_V",
+            "param_label": "Grid 1 Voltage",
+            "param_unit": "V",
+            "values": [1000.0, 1200.0],
+            "parallel": False,
+            "window": 20,
+            "threshold": 5.0,
+            "max_iterations": 50,
+            "min_iterations": 10,
+        }
+        self.win.save_sweep_settings(cfg)
+        self.win.is_sweep_active = True
+
+        # Scenario 1: Record Frames checked while particles are hidden
+        self.win.sweep_current_idx = 0
+        self.win.chk_record.setChecked(True)
+        p1 = self.win.get_params()
+        for _ in range(3):
+            step_out = self.win.sim.step(p1)
+            remeshed, min_pot, current_div, T_grids, trans_last_frame = step_out
+            self.win._sim_worker._emit_snapshot(p1, self.win._sim_run_id, remeshed, min_pot, current_div, T_grids, trans_last_frame)
+            QApplication.processEvents()
+
+        self.assertEqual(len(self.win.scat_prim.get_offsets()), 0)
+        self.assertEqual(len(self.win._sweep_recorded_frames.get(1, [])), 3)
+
+        # Scenario 2: Record Frames unchecked, reconstructed from history
+        self.win.sweep_current_idx = 1
+        self.win.build_domain(force=True)
+        self.win.chk_record.setChecked(False)
+        p2 = self.win.get_params()
+        for _ in range(2):
+            step_out = self.win.sim.step(p2)
+            remeshed, min_pot, current_div, T_grids, trans_last_frame = step_out
+            self.win._sim_worker._emit_snapshot(p2, self.win._sim_run_id, remeshed, min_pot, current_div, T_grids, trans_last_frame)
+            QApplication.processEvents()
+
+        self.assertEqual(len(self.win.scat_prim.get_offsets()), 0)
+        self.assertEqual(len(self.win._sweep_gif_histories.get(2, [])), 2)
+
+        try:
+            with tempfile.TemporaryDirectory() as tmpdir, \
+                 patch.object(QMessageBox, "information", return_value=QMessageBox.Ok), \
+                 patch.object(QMessageBox, "warning", return_value=QMessageBox.Ok), \
+                 patch.object(QMessageBox, "critical", return_value=QMessageBox.Ok):
+                self.win.combo_sweep_scenario.setCurrentIndex(0)
+                gif_s1 = os.path.join(tmpdir, "s1.gif")
+                with patch.object(QFileDialog, "getSaveFileName", return_value=(gif_s1, "GIF Files (*.gif)")):
+                    self.win.save_gif()
+                self.assertTrue(os.path.isfile(gif_s1) and os.path.getsize(gif_s1) > 0)
+                with Image.open(gif_s1) as im:
+                    self.assertEqual(getattr(im, "n_frames", 1), 3)
+                self.assertEqual(len(self.win.scat_prim.get_offsets()), 0)
+
+                self.win.combo_sweep_scenario.setCurrentIndex(1)
+                gif_s2 = os.path.join(tmpdir, "s2.gif")
+                with patch.object(QFileDialog, "getSaveFileName", return_value=(gif_s2, "GIF Files (*.gif)")):
+                    self.win.save_gif()
+                self.assertTrue(os.path.isfile(gif_s2) and os.path.getsize(gif_s2) > 0)
+                with Image.open(gif_s2) as im:
+                    self.assertEqual(getattr(im, "n_frames", 1), 2)
+                self.assertEqual(len(self.win.scat_prim.get_offsets()), 0)
+
+                # Parallel headless worker with scatter_limit=None
+                sf = os.path.join(tmpdir, "par.bin")
+                payload = {
+                    "scenario_idx": 1,
+                    "param_id": "grid_0_V",
+                    "parameter_value": 1100.0,
+                    "base_params": self.win.get_params(),
+                    "steady_config": {"window": 5, "threshold": 1.0, "max_iterations": 22, "min_iterations": 5},
+                    "state_file": sf,
+                    "scatter_limit": None,
+                }
+                res_row = run_single_sweep_scenario_worker(payload)
+                st = read_scenario_state(sf)
+                self.assertGreater(len(st.get("prim_xy", [])), 0)
+                self.assertGreaterEqual(len(st.get("gif_frame_history", [])), 2)
+
+                self.win._sweep_status_dict[1] = st
+                self.win.sweep_results = [res_row]
+                self.win._sweep_recorded_frames.clear()
+                self.win._sweep_gif_histories.clear()
+                self.win.recorded_frames.clear()
+                self.win.combo_sweep_scenario.setCurrentIndex(0)
+                self.win._render_sweep_scenario_snapshot(1)
+                self.assertEqual(len(self.win.scat_prim.get_offsets()), 0)
+
+                gif_par = os.path.join(tmpdir, "par.gif")
+                with patch.object(QFileDialog, "getSaveFileName", return_value=(gif_par, "GIF Files (*.gif)")):
+                    self.win.save_gif()
+                self.assertTrue(os.path.isfile(gif_par) and os.path.getsize(gif_par) > 0)
+                with Image.open(gif_par) as im:
+                    self.assertEqual(getattr(im, "n_frames", 1), len(st["gif_frame_history"]))
+                self.assertEqual(len(self.win.scat_prim.get_offsets()), 0)
+        finally:
+            self.win.scatter_limit = 2000
+            self.win._sim_worker._scatter_limit = 2000
+            self.win.exit_sweep(confirm_choice="no")
+
 
 if __name__ == "__main__":
     unittest.main()
