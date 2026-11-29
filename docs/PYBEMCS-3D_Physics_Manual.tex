@@ -331,7 +331,7 @@ where
 \begin{itemize}[nosep]
   \item $\rho$ is the charge density deposited by the macro-particles (ions positive, kinetic electrons negative);
   \item the second term is the upstream Boltzmann electron fluid. Its density is $n_0$ = \code{plasmaDensity}, its temperature $T_e$ = \code{electronTemp\_eV} and its reference potential $V_p$. For $V \ge V_p$ the density is capped at $n_0$;
-  \item the third term is the plume electron fluid (Section~\ref{sec:plume}). It acts only on node layers $k \ge \lceil z_{\text{exit}}/\Delta z \rceil$, where $z_{\text{exit}}$ is the exit face of the last grid. Its exponent is capped at 20: above the cap the plume density is held constant.
+  \item the third term is the plume electron fluid (Section~\ref{sec:plume}). It acts only on node layers $k \ge \lceil z_{\text{exit}}/\Delta z \rceil$, where $z_{\text{exit}}$ is the exit face of the last grid. Its exponent is capped at 3 ($n \le e^3 n_\infty \approx 20\,n_\infty$, ample for quasi-neutrality inside the beam): above the cap the plume density is held constant. An earlier cap of 20 let the density jump $\sim5\times10^8$-fold where the potential was well above $V_\infty$ (e.g.\ when the beam front first reaches the downstream boundary with a fixed plume reference); the Newton step then overshot and produced $\sim10^9$~V/m field spikes that threw ions to $>10^8$~eV.
 \end{itemize}
 
 \note{The upstream Boltzmann term is evaluated on every node of the domain, not only upstream of the grids. Downstream of the accelerator grid $V \ll V_p$, so the term is negligible there (e.g.\ $\exp(-1000/3)$), but it is not switched off.}
@@ -360,9 +360,9 @@ where Dirichlet neighbours enter the right-hand side with their fixed values. Di
 The exponentials are linearised about the current iterate $V^{(m)}$ (Newton's method). With $k_E = e n_0/\varepsilon_0$, $k_P = e n_\infty/\varepsilon_0$,
 \begin{align}
 \eta_i &= \exp\!\big((\min(V_i^{(m)}, V_p) - V_p)/T_e\big),\qquad
-\xi_i = (V_i^{(m)} - V_\infty)/T_{e\infty},\quad \eta_{P,i} = \exp(\min(\xi_i, 20)),\\
+\xi_i = (V_i^{(m)} - V_\infty)/T_{e\infty},\quad \eta_{P,i} = \exp(\min(\xi_i, 3)),\\
 c_i &= \begin{cases} k_E\,\eta_i / T_e & V_i^{(m)} < V_p\\ 0 & \text{otherwise}\end{cases}
-\;+\; \begin{cases} k_P\,\eta_{P,i}/T_{e\infty} & \text{plume node and } \xi_i < 20\\ 0 & \text{otherwise}\end{cases},\\
+\;+\; \begin{cases} k_P\,\eta_{P,i}/T_{e\infty} & \text{plume node and } \xi_i < 3\\ 0 & \text{otherwise}\end{cases},\\
 S_i &= \frac{\rho_i}{\varepsilon_0} - k_E\,\eta_i - k_P\,\eta_{P,i}\,[\text{plume node}] + c_i V_i^{(m)} .
 \end{align}
 The linear system \eqref{eq:discrete} for $V^{(m+1)}$ has $c_i \ge 0$, so it is symmetric positive definite. It is solved by conjugate gradients with a Jacobi preconditioner, diagonal $w_i(d_0 + c_i)$ (1 on Dirichlet rows). The CG stopping criterion is the relative residual $\lVert r\rVert \le \text{tol}\,\lVert b_{\text{free}}\rVert$, with $\lVert b_{\text{free}}\rVert$ the norm of the right-hand side over free nodes (non-zero even for a Laplace problem, because it contains the Dirichlet contributions). In the Poisson--Boltzmann solve $\text{tol} = 10^{-6}$; in the purely linear solve (\code{solve}, used by the tests) the default is $10^{-8}$.
@@ -457,7 +457,7 @@ At domain build the weight is chosen so that about 500 macro-ions are injected p
 \begin{equation}
 W = \max\!\Big(\frac{I_{\text{ion}}(A_W)\,\Delta t}{500\,e},\; 1\Big),
 \end{equation}
-where $A_W = L_xL_y$ (full cross-section), the emitter box area, or $\pi r_1^2$ for the aperture disc. $W$ is stored and overrides \code{params.macroWeight} at every step; all species (ions, SEE, neutraliser and RF electrons) use it.
+where $A_W = L_xL_y$ (full cross-section), the emitter box area, or $\pi r_1^2$ for the aperture disc. $W$ is stored and overrides \code{params.macroWeight} at every step and is the weight of every injected particle. Each particle carries its own weight, which charge deposition, sputter damage, impact heating, electrode currents and secondary emission use. With \code{cexSplit} $=k>1$ every new CEX ion is split into $k$ ions of weight $W/k$ with independent thermal velocities: charge and expected erosion are unchanged, the CEX population (which drives accel-grid erosion) has $k\times$ the samples (test~20).
 
 \note{The comment says ``\textasciitilde500 macro-ions injected per step''. For aperture-disc injection the weight uses the full radius $r_1$ but injection uses $r_1 - \Delta x$, so the mean number per step is $500\,(r_1 - \Delta x)^2/r_1^2$ (e.g.\ 451 for $r_1 = 1$~mm, $\Delta x = 0.05$~mm).}
 
