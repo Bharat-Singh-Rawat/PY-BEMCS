@@ -31,8 +31,8 @@ jobs:
           miniforge-version: latest
           environment-file: Cpp3D/packaging/environment.yml
           activate-environment: pybemcs3d
-      - name: Compiler
-        run: conda install -y -c conda-forge cxx-compiler
+      - name: Compiler and Linux-only runtime libraries
+        run: conda install -y -c conda-forge cxx-compiler xcb-util-cursor
       - name: Version
         run: |
           v="${GITHUB_REF_NAME#BEMCS-3D_v}"

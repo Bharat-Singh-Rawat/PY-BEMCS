@@ -1,6 +1,7 @@
 # Conda environment with the PYBEMCS-3D build dependencies (conda-forge).
 #   conda env create -f Cpp3D/packaging/environment.yml
-# Linux builds also need a compiler from conda-forge:  conda install cxx-compiler
+# Linux builds also need:  conda install -c conda-forge cxx-compiler xcb-util-cursor
+#   (xcb-util-cursor is Linux-only; Qt's xcb plugin needs it at run time)
 # Windows builds use MSVC (Visual Studio 2022) with this environment.
 name: pybemcs3d
 channels:
@@ -12,4 +13,3 @@ dependencies:
   - vtk
   - occt
   - eigen
-  - xcb-util-cursor   # needed by Qt's xcb plugin (bundled into the AppImage)
