@@ -30,7 +30,7 @@ const GridMaterial kMaterials[] = {
 
 // First ionization energies (NIST)
 const Projectile kProjectiles[] = {
-    {"Xe", 54, 131.293, 12.130},
+    {"Xe", 54, 131.293, 12.1298},
     {"Kr", 36, 83.798, 13.9996},
     {"Ar", 18, 39.948, 15.7596},
 };

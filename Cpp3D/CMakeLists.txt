@@ -82,6 +82,11 @@ if(BUILD_TESTS)
     target_link_libraries(perveance_sweep PRIVATE bemcs_core)
     set_target_properties(perveance_sweep PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
 
+    # NSTAR accel-grid pits-and-grooves erosion benchmark
+    add_executable(nstar_erosion benchmarks/nstar_erosion.cpp)
+    target_link_libraries(nstar_erosion PRIVATE bemcs_core)
+    set_target_properties(nstar_erosion PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+
     # CAD import example: beam extraction through a section of a STEP grid set
     add_executable(cad_beam_extraction examples/cad_beam_extraction.cpp)
     target_link_libraries(cad_beam_extraction PRIVATE bemcs_geometry)

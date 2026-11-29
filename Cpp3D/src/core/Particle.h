@@ -20,7 +20,7 @@ enum class Species : uint8_t {
 // Structure-of-Arrays (SoA) particle storage for cache-friendly access
 // ============================================================================
 struct ParticleArray {
-    std::vector<double> x, y, z;       // Position [m] (in mesh coords: mm)
+    std::vector<double> x, y, z;       // Position [mm] (mesh coordinates)
     std::vector<double> vx, vy, vz;    // Velocity [m/s]
     std::vector<Species> species;       // Particle type
     std::vector<double>  weight;        // Macro-particle weight
@@ -108,6 +108,11 @@ struct SimParams {
     double ionTemp_eV       = 2.0;
     double neutralTemp_K    = 300.0;
     double neutralDensity   = 1e20;   // [m^-3]
+    // Neutral density downstream of the last grid [m^-3]; < 0 = same as
+    // neutralDensity. Neutrals escape through the grids, so the density
+    // in the gap is typically ~10x the downstream value (NSTAR: ~9e18 in
+    // the gap, ~7.5e17 just downstream; Goebel & Katz 2008, Wirz 2008).
+    double neutralDensityDownstream = -1.0;
 
     // Domain (mm)
     double Lx = 3.0, Ly = 3.0, Lz = 10.0;

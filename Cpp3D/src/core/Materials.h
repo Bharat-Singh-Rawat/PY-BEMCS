@@ -35,7 +35,8 @@ struct GridMaterial {
     // Yamamura-Tawara [YT96 Table 1]
     double Us, Q, W, s;
 
-    // Eckstein formula fitted to xenon data [YIM17 Table 5]; Q, lambda, mu,
+    // Eckstein formula fitted to xenon data [YIM17: Mo Table 4 maximum
+    // likelihood, C and Ti Table 5]; Q, lambda, mu,
     // Eth [eV]. Valid for Xe only.
     double xeQ, xeLambda, xeMu, xeEth;
 

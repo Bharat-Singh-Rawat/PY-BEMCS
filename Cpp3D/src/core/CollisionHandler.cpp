@@ -31,6 +31,13 @@ void CollisionHandler::processCEX(ParticleArray& ions, const Grid3D& grid,
     // Per-component spread of the thermal neutral velocity, sqrt(kT/m).
     double neutVth = std::sqrt(K_B * params.neutralTemp_K / M_XE);
 
+    // Downstream face of the last grid: beyond it the downstream density
+    double zLast = params.firstGridZ_mm;
+    for (size_t k = 0; k < params.grids.size(); k++)
+        zLast += params.grids[k].thickness_mm + (k + 1 < params.grids.size() ? params.grids[k].gap_mm : 0.0);
+    const double nDown = params.neutralDensityDownstream >= 0.0 ? params.neutralDensityDownstream
+                                                                : params.neutralDensity;
+
     for (size_t i = 0; i < ions.count; i++) {
         if (!ions.alive[i]) continue;
         if (ions.species[i] == Species::CEX_Ion) continue;
@@ -49,7 +56,8 @@ void CollisionHandler::processCEX(ParticleArray& ions, const Grid3D& grid,
         double E_phys = 0.5 * M_XE * v2 / Q_E * params.dimScaleFactor;
         double sigma = cexCrossSection(E_phys);
 
-        double prob = 1.0 - std::exp(-params.neutralDensity * sigma * g * params.dt);
+        const double nn = (pz > zLast) ? nDown : params.neutralDensity;
+        double prob = 1.0 - std::exp(-nn * sigma * g * params.dt);
 
         if (uniform_(rng_) < prob) {
             // Replace velocity with thermal neutral velocity
