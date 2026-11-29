@@ -68,7 +68,11 @@ bool MeshGenerator::generateFromSurface(const SurfaceMesh& surface,
     voxelizeSurface(shifted, outGrid);
 
     // Mark interior cells
+#if defined(_MSC_VER) && !defined(__clang__)
+    #pragma omp parallel for
+#else
     #pragma omp parallel for collapse(3)
+#endif
     for (int iz = 0; iz < outGrid.nz; iz++) {
         for (int iy = 0; iy < outGrid.ny; iy++) {
             for (int ix = 0; ix < outGrid.nx; ix++) {
@@ -90,8 +94,13 @@ void MeshGenerator::voxelizeSurface(const SurfaceMesh& surface, Grid3D& grid) {
     // For each grid cell center, test if it's inside the closed surface
     // This is the simplest (but O(N*M)) approach. For production, use
     // a spatial acceleration structure (octree, BVH).
+#if defined(_MSC_VER) && !defined(__clang__)
+
+    #pragma omp parallel for schedule(dynamic, 16)
+#else
 
     #pragma omp parallel for collapse(3) schedule(dynamic, 16)
+#endif
     for (int iz = 0; iz < grid.nz; iz++) {
         for (int iy = 0; iy < grid.ny; iy++) {
             for (int ix = 0; ix < grid.nx; ix++) {

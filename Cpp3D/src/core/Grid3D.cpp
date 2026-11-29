@@ -60,8 +60,13 @@ void Grid3D::buildDomain(const SimParams& params) {
         double gEnd   = gStart + g.thickness_mm;
 
         std::vector<uint8_t> mask(totalCells, 0);
+#if defined(_MSC_VER) && !defined(__clang__)
+
+        #pragma omp parallel for
+#else
 
         #pragma omp parallel for collapse(3)
+#endif
         for (int iz = 0; iz < nz; iz++) {
             for (int iy = 0; iy < ny; iy++) {
                 for (int ix = 0; ix < nx; ix++) {
@@ -121,7 +126,11 @@ void Grid3D::buildDomain(const SimParams& params) {
     }
 
     // Mark interior cells (not boundary, not domain edge)
+#if defined(_MSC_VER) && !defined(__clang__)
+    #pragma omp parallel for
+#else
     #pragma omp parallel for collapse(3)
+#endif
     for (int iz = 0; iz < nz; iz++) {
         for (int iy = 0; iy < ny; iy++) {
             for (int ix = 0; ix < nx; ix++) {
@@ -138,7 +147,11 @@ void Grid3D::buildDomain(const SimParams& params) {
 }
 
 void Grid3D::rebuildInteriorMask() {
+#if defined(_MSC_VER) && !defined(__clang__)
+    #pragma omp parallel for
+#else
     #pragma omp parallel for collapse(3)
+#endif
     for (int iz = 0; iz < nz; iz++) {
         for (int iy = 0; iy < ny; iy++) {
             for (int ix = 0; ix < nx; ix++) {
@@ -173,8 +186,13 @@ void Grid3D::computeEField() {
         }
         return -(Vp - Vm) / (2.0 * h);
     };
+#if defined(_MSC_VER) && !defined(__clang__)
+
+    #pragma omp parallel for
+#else
 
     #pragma omp parallel for collapse(3)
+#endif
     for (int iz = 0; iz < nz; iz++) {
         for (int iy = 0; iy < ny; iy++) {
             for (int ix = 0; ix < nx; ix++) {
@@ -265,7 +283,11 @@ void Grid3D::accumulateCharge(double px, double py, double pz, double chargeVal)
 }
 
 void Grid3D::finalizeChargeDensity() {
+#if defined(_MSC_VER) && !defined(__clang__)
+    #pragma omp parallel for
+#else
     #pragma omp parallel for collapse(2)
+#endif
     for (int iz = 0; iz < nz; iz++) {
         for (int iy = 0; iy < ny; iy++) {
             for (int ix = 0; ix < nx; ix++) {

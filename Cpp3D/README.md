@@ -425,11 +425,12 @@ Cpp3D/
 
 The codebase includes fixes for building with MSVC (Visual Studio 2022):
 
-- **OpenMP 2.0**: MSVC only supports OpenMP 2.0, which requires signed integer loop variables. All `#pragma omp parallel for` loops use `int` instead of `size_t`.
+- **OpenMP**: MSVC is built with `/openmp:llvm` (OpenMP 3.1; the default `/openmp` is 2.0 and rejects `reduction(max:...)`). Loop variables are signed `int`.
 - **`M_E` macro conflict**: The electron mass constant is named `M_ELECTRON` to avoid collision with the `M_E` (Euler's number) macro from `<cmath>`.
 - **OpenCASCADE 7.9+**: Uses the new `TKDESTEP`/`TKDE` libraries instead of the legacy `TKSTEP`/`TKSTEPBase`/`TKSTEPAttr`/`TKXDESTEP`.
 - **Eigen 5.x**: Compatible with both Eigen 3.x and the new Eigen 5.x release.
-- **OpenMP `collapse`**: The `collapse` clause on nested loops is ignored by MSVC but does not cause errors.
+- **OpenMP `collapse`**: MSVC's `/openmp:llvm` hits internal compiler errors (C1001) on `collapse`, so on MSVC those loops parallelise the outer loop only (`#if defined(_MSC_VER)` branches).
+- **Windows installer**: built in CI (`.github/workflows/release-bemcs3d.yml`) from the conda-forge dependencies in `packaging/environment.yml`, with `windeployqt` and Inno Setup (`packaging/windows/pybemcs3d.iss`).
 
 ---
 

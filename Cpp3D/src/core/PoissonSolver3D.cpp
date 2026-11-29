@@ -28,8 +28,13 @@ void PoissonSolver3D::applyOperator(const Grid3D& g, const std::vector<double>& 
     const int nx = g.nx, ny = g.ny, nz = g.nz;
     const Coeffs k = coeffs(g);
     const double d0 = 2.0 * (k.ax + k.ay + k.az);
+#if defined(_MSC_VER) && !defined(__clang__)
+
+    #pragma omp parallel for schedule(static)
+#else
 
     #pragma omp parallel for collapse(2) schedule(static)
+#endif
     for (int iz = 0; iz < nz; iz++) {
         for (int iy = 0; iy < ny; iy++) {
             for (int ix = 0; ix < nx; ix++) {
@@ -54,8 +59,13 @@ void PoissonSolver3D::buildRHS(const Grid3D& g, const std::vector<double>& src,
                                 std::vector<double>& b) const {
     const int nx = g.nx, ny = g.ny, nz = g.nz;
     const Coeffs k = coeffs(g);
+#if defined(_MSC_VER) && !defined(__clang__)
+
+    #pragma omp parallel for schedule(static)
+#else
 
     #pragma omp parallel for collapse(2) schedule(static)
+#endif
     for (int iz = 0; iz < nz; iz++) {
         for (int iy = 0; iy < ny; iy++) {
             for (int ix = 0; ix < nx; ix++) {
@@ -87,7 +97,11 @@ int PoissonSolver3D::conjugateGradient(const Grid3D& g, const std::vector<double
     // identity and x already equals b there, so their residual is zero.
     const Coeffs k = coeffs(g);
     const double d0 = 2.0 * (k.ax + k.ay + k.az);
+#if defined(_MSC_VER) && !defined(__clang__)
+    #pragma omp parallel for schedule(static)
+#else
     #pragma omp parallel for collapse(2) schedule(static)
+#endif
     for (int iz = 0; iz < g.nz; iz++)
         for (int iy = 0; iy < g.ny; iy++)
             for (int ix = 0; ix < g.nx; ix++) {
@@ -187,7 +201,11 @@ void PoissonSolver3D::solveWithBoltzmann(Grid3D& grid, const SimParams& params,
 
     // Dirichlet values are imposed exactly (no relaxation), so an RF change
     // to V_fixed takes effect immediately.
+#if defined(_MSC_VER) && !defined(__clang__)
+    #pragma omp parallel for schedule(static)
+#else
     #pragma omp parallel for collapse(2) schedule(static)
+#endif
     for (int iz = 0; iz < grid.nz; iz++)
         for (int iy = 0; iy < grid.ny; iy++)
             for (int ix = 0; ix < grid.nx; ix++) {
