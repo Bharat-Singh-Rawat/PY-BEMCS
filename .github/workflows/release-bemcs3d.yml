@@ -90,14 +90,14 @@ jobs:
           qtp="$PREFIX/bin/qtpaths6.exe"; [[ -f "$qtp" ]] || qtp="$PREFIX/bin/qtpaths.exe"
           ls "$PREFIX/bin" | grep -i -E 'windeployqt|qtpaths' || true
           "$wdq" --qtpaths "$qtp" --release --no-translations --compiler-runtime stage/bin/PYBEMCS3D.exe
-          # /openmp:llvm needs the LLVM OpenMP runtime, which neither windeployqt
-          # nor the CMake dependency set picks up (it lives in the VS redist)
-          # (/usr/bin/find: plain `find` is Windows' find.exe in this shell)
-          vs="$(cygpath -u "$VSINSTALLDIR")"
-          echo "libomp140 candidates:"; /usr/bin/find "$vs" -iname 'libomp140*.dll' 2>/dev/null || true
-          omp=$(/usr/bin/find "$vs" -iname libomp140.x86_64.dll ! -ipath '*debug*' 2>/dev/null | head -1)
-          echo "OpenMP runtime: ${omp:-NOT FOUND}"
-          [[ -n "$omp" ]] || { echo "libomp140.x86_64.dll not found under $vs" >&2; exit 1; }
+          # /openmp:llvm needs the LLVM OpenMP runtime (libomp140.x86_64.dll).
+          # It ships with the current VC++ 2015-2022 Redistributable (installed in
+          # System32 on the runner); bundle it so the app also starts where that
+          # redistributable is missing or old. Visual Studio's own copies are in
+          # debug_nonredist and must not be shipped.
+          omp="/c/Windows/System32/libomp140.x86_64.dll"
+          [[ -f "$omp" ]] || { echo "libomp140.x86_64.dll not found in System32" >&2; exit 1; }
+          echo "OpenMP runtime: $omp"
           cp "$omp" stage/bin/
           ls stage/bin | head -50; du -sh stage
       - name: Installer
