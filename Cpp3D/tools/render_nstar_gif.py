@@ -60,6 +60,10 @@ class GridRenderer:
         p = self.actor.GetProperty()
         p.SetDiffuse(0.8); p.SetSpecular(0.35); p.SetSpecularPower(30); p.SetAmbient(0.12)
         self.ren.AddActor(self.actor)
+        self.hf_mapper = vtk.vtkPolyDataMapper()
+        self.hf_actor = vtk.vtkActor(); self.hf_actor.SetMapper(self.hf_mapper)
+        hp = self.hf_actor.GetProperty(); hp.SetAmbient(0.35); hp.SetDiffuse(0.7); hp.SetSpecular(0.15)
+        self.ren.AddActor(self.hf_actor)
         lk = vtk.vtkLightKit(); lk.SetKeyLightIntensity(0.65); lk.AddLightsToRenderer(self.ren)
         cam = self.ren.GetActiveCamera()
         cam.SetFocalPoint(Lx, Ly, ZA1 - 0.3)
@@ -107,17 +111,28 @@ class GridRenderer:
         sm.SetNumberOfIterations(12); sm.SetPassBand(0.12); sm.NormalizeCoordinatesOn()
         nm = vtk.vtkPolyDataNormals(); nm.SetInputConnection(sm.GetOutputPort()); nm.Update()
         poly = nm.GetOutput()
-        # Colour: eroded depth on the accel grid's downstream part, metal elsewhere
-        P = ns.vtk_to_numpy(poly.GetPoints().GetData())
-        ix = np.clip(np.round((P[:, 0] - self.vx[0]) / h).astype(int), 0, len(self.vx) - 1)
-        iy = np.clip(np.round((P[:, 1] - self.vy[0]) / h).astype(int), 0, len(self.vy) - 1)
-        d = Dv[iy, ix]
-        d[P[:, 2] < ZA0 + 0.5 * TA] = 0.0
-        sc = ns.numpy_to_vtk(d.astype(np.float32), deep=True); sc.SetName("depth")
-        poly.GetPointData().SetScalars(sc)
+        # Grids in plain metal; the eroded face is drawn as a separate
+        # colour-mapped height field z = face - depth (as in the live viewer)
         self.mapper.SetInputData(poly)
-        self.mapper.SetLookupTable(self.lut(vmax)); self.mapper.SetScalarRange(0, vmax)
-        self.mapper.ScalarVisibilityOn()
+        self.mapper.ScalarVisibilityOff()
+        self.actor.GetProperty().SetColor(0.56, 0.58, 0.62)
+        keep = self.dmin > RA_OUT + 0.5 * h
+        q = keep[:-1, :-1] & keep[1:, :-1] & keep[:-1, 1:] & keep[1:, 1:]
+        jj, ii = np.nonzero(q)
+        nxv = len(self.vx)
+        idx = lambda j, i: j * nxv + i
+        quads = np.stack([np.full(ii.size, 4), idx(jj, ii), idx(jj, ii + 1), idx(jj + 1, ii + 1),
+                          idx(jj + 1, ii)], axis=1).astype(np.int64).ravel()
+        Z = ZA1 + 0.004 - Dmm
+        pts = np.stack([self.X.ravel(), self.Y.ravel(), Z.ravel()], axis=1).astype(np.float32)
+        vp = vtk.vtkPoints(); vp.SetData(ns.numpy_to_vtk(pts, deep=True))
+        ca = vtk.vtkCellArray(); ca.SetCells(ii.size, ns.numpy_to_vtkIdTypeArray(quads, deep=True))
+        hf = vtk.vtkPolyData(); hf.SetPoints(vp); hf.SetPolys(ca)
+        hf.GetPointData().SetScalars(ns.numpy_to_vtk(Dv.ravel().astype(np.float32), deep=True))
+        nrm = vtk.vtkPolyDataNormals(); nrm.SetInputData(hf); nrm.Update()
+        self.hf_mapper.SetInputData(nrm.GetOutput())
+        self.hf_mapper.SetLookupTable(self.lut(vmax)); self.hf_mapper.SetScalarRange(0, vmax)
+        self.hf_mapper.ScalarVisibilityOn()
         self.ren.ResetCameraClippingRange()
         self.win.Render()
         w2i = vtk.vtkWindowToImageFilter(); w2i.SetInput(self.win); w2i.ReadFrontBufferOff(); w2i.Update()
@@ -138,10 +153,12 @@ def main():
     xs, ys, rate, web, bb, aa, summary = pn.load_run(a.run, a.rate_map)
     rate = np.where(web, rate, 0.0)
     pit, groove = pn.pit_and_groove(xs, ys, rate, web)
+    # Render the 3x3-smoothed map (the one the pit/groove numbers come from)
+    rate = np.where(web, pn.smooth_web(rate, web), 0.0)
     T_END = ref["ldt_center"]["time_kh"]
     ctx = dict(bb=bb, ldt=ref["ldt_center"], ffx=ref["ffx_F07"], elt=ref["elt_center_pit_depth"],
                pit=pit, groove=groove, T_END=T_END)
-    vmax = max(1.0, float(np.percentile(rate[web], 99.5)) * T_END)
+    vmax = max(1.0, pit * T_END)          # top of the colour scale = pit depth at 8,200 h
 
     gr = GridRenderer(xs, ys)
     times = list(np.linspace(0, T_END, a.frames)) + [T_END] * 12
@@ -183,7 +200,7 @@ def main():
         frames.append(Image.fromarray(np.asarray(fig.canvas.buffer_rgba())[:, :, :3]))
         plt.close(fig)
         print(f"frame {i + 1}/{len(times)}", end="\r", flush=True)
-    pal = frames[-1].convert("P", palette=Image.ADAPTIVE, colors=200)
+    pal = frames[-1].convert("P", palette=Image.ADAPTIVE, colors=256)
     q = [f.quantize(palette=pal, dither=Image.Dither.NONE) for f in frames]
     q[0].save(a.out, save_all=True, append_images=q[1:], duration=[90] * (len(q) - 1) + [2500], loop=0,
               optimize=True)

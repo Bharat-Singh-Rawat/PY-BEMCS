@@ -153,8 +153,9 @@ int main(int argc, char** argv) {
         FILE* g = std::fopen((dir + "/origins_" + ym + "_" + am + ".txt").c_str(), "w");
         std::fprintf(g, "origin current_A_per_cell face_atoms_per_s wall_atoms_per_s\n");
         for (int o = 0; o < 4; o++)
-            std::fprintf(g, "%d %.6e %.6e %.6e\n", o, wO[o] * 1.602176634e-19 / T, faceO[o] * scale / T,
-                         wallO[o] * scale / T);
+            // faceO/wallO already include the yield scale (Y = scale * yield)
+            std::fprintf(g, "%d %.6e %.6e %.6e\n", o, wO[o] * 1.602176634e-19 / T, faceO[o] / T,
+                         wallO[o] / T);
         std::fclose(g);
     }
 
@@ -164,7 +165,7 @@ int main(int argc, char** argv) {
                 "mass per hole per khr: face %.3g mg, walls %.3g mg (face/walls %.2f) -> %s\n",
                 ym.c_str(), am.c_str(), scale, n, maxNear(Lx / 2, Ly / 6), sm[qg],
                 maxNear(Lx / 2, Ly / 6) / std::max(sm[qg], 1e-12),
-                atomsFace * gPerKhPerHole * 1e3 * scale / scale, atomsWall * gPerKhPerHole * 1e3,
+                atomsFace * gPerKhPerHole * 1e3, atomsWall * gPerKhPerHole * 1e3,
                 atomsFace / std::max(atomsWall, 1e-30), out.c_str());
     return 0;
 }

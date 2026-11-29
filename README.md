@@ -160,6 +160,16 @@ When generating the simulation domain (`build_domain`), the physics engine autom
   <i>Same beamlet without (top) and with (bottom) neutralizing electrons (green: the plume electron cloud, sampled from its Boltzmann density). Uncompensated, the beam charges the drift region by about 200 V, slows down and blows up (divergence 17.8°). With electrons the potential stays flat and the beam stays narrow (14.7°, 22% smaller radius). <a href="Cpp3D/docs/media/neutralization_3d.mp4">MP4</a>.</i>
 </p>
 
+### 🔥 Grid Erosion vs the NASA NSTAR Life Tests
+
+<p align="center">
+  <img src="Cpp3D/docs/media/nstar_erosion.gif" alt="NSTAR accelerator-grid pits and grooves vs NASA life test" width="860">
+</p>
+
+<p align="center">
+  <i>Accelerator-grid pits and grooves on the NSTAR thruster (TH15, 1.76 A, −180 V), simulated in 3D and compared with NASA's 8,200 h life test. Calibrated against four centre-hole measurements: pit rate 27.5 vs 25.5 µm/khr, groove 6.3 vs 5.4 µm/khr, accel impingement 0.27% vs 0.28%. Each run: 8,500 steps on 2.65 M nodes, about 1.3 h on an 8-core laptop. Method, limitations and reproduction: <a href="Cpp3D/README.md#nstar-accelerator-grid-erosion-pits-and-grooves">Cpp3D/README.md</a>.</i>
+</p>
+
 ### 📈 Validated Against Measurements
 
 <p align="center">

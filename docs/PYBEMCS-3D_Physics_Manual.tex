@@ -925,9 +925,41 @@ ctest --test-dir build-tests --output-on-failure
 
 An isolated beamlet (8$\times$8$\times$20~mm, Neumann downstream face, screen $+800$~V, accel $-300$~V) run without and with the floating plume (README): without neutralisation the drift-region potential rises about 207~V above the accel grid and the beamlet spreads (95\% divergence 17.8$^\circ$, rms radius 1.96~mm); with \code{plumeFloating} the potential stays flat within about 12~V and the beam stays narrow (14.7$^\circ$, 1.53~mm).
 
-\subsection{NSTAR Erosion Benchmark}
+\subsection{NSTAR Erosion Benchmark}\label{sec:nstar}
 
-Results will be added.
+\textbf{Set-up.} \code{benchmarks/nstar\_erosion} simulates one rectangular cell of the NSTAR hexagonal aperture lattice (pitch 2.216~mm; one centre hole and four quarter holes; mirror side walls, so the cell stands for the whole array) with the chemically etched, cusped apertures of Farnell (2007) Table~7.4: screen 0.381~mm thick, hole 1.91/2.06~mm (cusp/faces); accel 0.510~mm thick, hole 1.146/1.350~mm; hot gap 0.306~mm; molybdenum. Operating point TH15: screen 1100~V, accel $-180$~V, discharge 25~V, plume referenced to $+12$~V with $T_{e\infty}=2$~eV, beamlet 0.26~mA per hole ($n_0 = 4\times10^{17}$~m$^{-3}$). Cell size 0.03~mm (2.65~M nodes), $\Delta t = 0.5$~ns, 2,500 warm-up and 6,000 averaging steps, CEX ions split 64-fold. Damage is accumulated without removing cells; the erosion rate map is extrapolated linearly in time (both NASA tests found pit and bridge depths growing linearly).
+
+\textbf{Far-plume CEX source.} In a periodic cell the plume is flat, so CEX ions created beyond the domain cannot return to the grid on their own; in the thruster the plume-scale potential returns them (Farnell's ``Region~4'', the global CEX current). The benchmark adds them as an inflow 2~mm downstream of the accel face, with rate $\tfrac12 (I_b/e)\,n_{\text{down}}\,\sigma(E_b)\,L$ and 2~eV axial energy, $L$ being an equivalent plume length.
+
+\textbf{Calibration.} Three inputs are uncertain: the gap neutral density $n_{\text{gap}}$, the far-plume length $L$, and the absolute yield at $\sim$190~eV (published Xe$\to$Mo data differ by $2\times$). Every recorded impact carries the origin of its ion (\code{ParticleArray::origin}: primary, CEX upstream of the accel exit, CEX downstream, far plume). Because the CEX ions are $<1\%$ of the ions they barely change the fields, so each population's erosion and current scale linearly with its source; one run gives every combination (\code{nstar\_rehit --origins}). \code{tools/calibrate\_nstar.py} fits $(n_{\text{gap}}, L, Y\text{-scale})$ to four LDT centre-hole measurements by least squares in log space with the gap density held above twice the downstream density: $n_{\text{gap}} = 1.5\times10^{18}$~m$^{-3}$, $L = 3.4$~mm, yield $\times0.51$. A confirmation run with these values reproduced the predicted rates (the per-origin currents scaled by 0.171 and 0.142 for fitted factors 0.170 and 0.141).
+
+\begin{table}[ht]
+\centering\small
+\caption{NSTAR TH15 accelerator-grid erosion, centre hole: calibrated simulation vs the 8,200~h LDT (Polk et al.\ 1997/1999; Farnell 2007).}\label{tab:nstar}
+\begin{tabular}{lccc}
+\toprule
+Quantity & LDT (measured) & PYBEMCS-3D & Difference\\
+\midrule
+Pit erosion rate [$\mu$m/khr] & 25.5 & 27.5 & $+8\%$\\
+Bridge (groove) erosion rate [$\mu$m/khr] & 5.4 & 6.3 & $+16\%$\\
+Pit/groove contrast & 4.7 & 4.4 & $-7\%$\\
+Accel impingement [\% of beamlet] & 0.28 & 0.27 & $-4\%$\\
+Aperture-wall recession [$\mu$m/khr] & 13.2 & 17.6 & $+33\%$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{../Cpp3D/docs/media/nstar_erosion_benchmark.png}
+\caption{NSTAR accel-grid erosion (calibrated run). Left: depth on the downstream face at 8,200~h. Centre: profile along B-B (hole--pit--groove--pit--hole) with the measured LDT pit and mid-groove depths and Farnell's ffx simulation. Right: pit and groove depth vs time with the ELT and LDT data. Measured data are redrawn from digitised values (\code{benchmarks/data/nstar\_reference.json}).}\label{fig:nstar}
+\end{figure}
+
+Across the yield models (Eckstein, Yamamura--Tawara) and angular factors (Wei, Yamamura, none) at the calibrated scale, the pit rate spans 20--28~$\mu$m/khr and the groove 4.3--6.3~$\mu$m/khr.
+
+\textbf{Findings.} Without the far-plume source (gap and in-domain CEX only) the erosion is spread almost uniformly over the web (pit/groove $\approx1.5$): the pits are made by CEX ions returning from the far plume and focused onto the triple points, consistent with Farnell's attribution of pit erosion to Region~4. The calibrated far-plume length (3.4~mm) is much shorter than the whole-thruster effective collection length of $\sim$3~cm quoted by Goebel \& Katz.
+
+\textbf{Limitations.} The aperture walls erode 33\% faster than measured; the per-origin split shows that primary beam ions grazing the wall already account for most of it (the simulated beamlet is 13\% above Farnell's 0.233~mA), which is also why the fitted gap density sits on its lower bound. Doubly charged ions (17\% of the TH15 current) are not modelled. The grid shape is not updated during the run. Each run takes 1.2--1.4~h (8,500 steps, 2.65~M nodes) on an 8-core laptop with 16 OpenMP threads.
 
 % =====================================================================
 \section{Known Limitations}
@@ -959,8 +991,6 @@ The following places in the source have comments or documentation that differ fr
   \item \code{Simulator3D.h}: loop order comment differs from \code{step()} (Section~\ref{sec:loop}).
   \item \code{Simulator3D.cpp}, \code{finishBuild}: ``\textasciitilde500 macro-ions injected per step''; with disc injection the mean is $500(r_1-\Delta x)^2/r_1^2$.
   \item \code{STEPImporter.h}: ``Units are converted to mm''; the importer does no conversion, the GUI applies a user scale factor.
-  \item \code{Cpp3D/README.md}, ``Physics Model Summary'' and ``Features'': the sputter yield is described as the legacy Xe--Mo fit only, and SEE as a constant 0.02 yield. In the code the defaults are the Eckstein/Yim fit with the Wei angular factor and the Analytic SEE model; the legacy and constant models are options.
-  \item \code{Cpp3D/README.md} test table lists 16 tests; the suite has 19.
   \item \code{ThermalSolver3D::advance} takes an ion mass argument that it does not use.
 \end{enumerate}
 
