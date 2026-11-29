@@ -42,8 +42,15 @@ struct GridMaterial {
     // Wei angular form fitted to low-energy xenon data [YIM17 Table 7]
     double weiBetaOverAlpha, weiAOverAlpha;
 
-    // Electron emission (filled from the SEE references, see SEEModel)
-    double workFunction_eV, fermiEnergy_eV;
+    // Electron emission
+    //  workFunction: Mo 4.6 eV and Ti 4.33 eV (Lin & Joy, Surf. Interface
+    //    Anal. 37, 895 (2005) Table 1 / CRC); graphite ~5 eV
+    //  gammaXe/Kr/Ar: measured ion-induced yields on the clean surface at
+    //    low energy (Hagstrum, Phys. Rev. 104, 672 (1956), Mo); < 0 = none,
+    //    use the Baragiola formula
+    //  Vaughan deltaMax, Emax: Lin & Joy (2005) Table 1
+    double workFunction_eV;
+    double gammaXe, gammaKr, gammaAr;
     double vaughanDeltaMax, vaughanEmax_eV;
 
     double numberDensity() const;    // atoms per m^3

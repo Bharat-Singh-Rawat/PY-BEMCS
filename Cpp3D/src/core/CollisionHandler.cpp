@@ -1,4 +1,5 @@
 #include "core/CollisionHandler.h"
+#include "core/SecondaryEmission.h"
 #include "core/ParticleManager.h"
 #include "core/Constants.h"
 #include <cmath>
@@ -60,57 +61,96 @@ void CollisionHandler::processCEX(ParticleArray& ions, const Grid3D& grid,
     }
 }
 
+void CollisionHandler::emitElectrons(ParticleArray& electrons, int count, int ix, int iy,
+                                     int iz, const Grid3D& grid, const SimParams& params) {
+    if (count <= 0) return;
+    // Outward surface normal at the impact node
+    double n[3];
+    if (!grid.surfaceNormal(ix, iy, iz, n)) { n[0] = 0; n[1] = 0; n[2] = -1; }   // buried
+    const double nx = n[0], ny = n[1], nz = n[2];
+
+    // Orthonormal basis (t1, t2, n)
+    double ax = std::abs(nx) < 0.9 ? 1.0 : 0.0, ay = 1.0 - ax;
+    double t1x = ay * nz, t1y = -ax * nz, t1z = ax * ny - ay * nx;
+    double tl = std::sqrt(t1x * t1x + t1y * t1y + t1z * t1z);
+    t1x /= tl; t1y /= tl; t1z /= tl;
+    const double t2x = ny * t1z - nz * t1y, t2y = nz * t1x - nx * t1z, t2z = nx * t1y - ny * t1x;
+
+    const GridMaterial& mat = gridMaterial(params.gridMaterial);
+    const double s = params.dimScaleFactor > 0 ? params.dimScaleFactor : 1.0;
+    for (int k = 0; k < count; k++) {
+        double v;
+        if (params.seeModel == SimParams::SEEModel::Constant) {
+            // Flux-weighted half-Maxwellian, T = 2 eV (original model)
+            const double sigma = std::sqrt(Q_E * 2.0 / s / M_ELECTRON);
+            const double vn = sigma * std::sqrt(-2.0 * std::log(std::max(uniform_(rng_), 1e-300)));
+            const double v1 = normal_(rng_) * sigma, v2 = normal_(rng_) * sigma;
+            electrons.add(ix * grid.dx + nx * grid.dx, iy * grid.dy + ny * grid.dy,
+                          iz * grid.dz + nz * grid.dz,
+                          vn * nx + v1 * t1x + v2 * t2x, vn * ny + v1 * t1y + v2 * t2y,
+                          vn * nz + v1 * t1z + v2 * t2z, Species::Electron, params.macroWeight);
+            continue;
+        }
+        // Chung-Everhart energy (physical eV -> simulation units), cosine law
+        const double E = SEE::chungEverhartEnergy(mat.workFunction_eV, 1.0 - uniform_(rng_)) / s;
+        v = std::sqrt(2.0 * E * Q_E / M_ELECTRON);
+        const double cosT = std::sqrt(uniform_(rng_)), sinT = std::sqrt(1.0 - cosT * cosT);
+        const double ph = 2.0 * PI * uniform_(rng_);
+        const double vn = v * cosT, v1 = v * sinT * std::cos(ph), v2 = v * sinT * std::sin(ph);
+        // Start one cell out along the normal, in vacuum
+        electrons.add(ix * grid.dx + nx * grid.dx, iy * grid.dy + ny * grid.dy,
+                      iz * grid.dz + nz * grid.dz,
+                      vn * nx + v1 * t1x + v2 * t2x, vn * ny + v1 * t1y + v2 * t2y,
+                      vn * nz + v1 * t1z + v2 * t2z, Species::Electron, params.macroWeight);
+    }
+}
+
+int CollisionHandler::sampleCount(double yield) {
+    // floor(yield) electrons plus one more with probability frac(yield)
+    const int base = static_cast<int>(yield);
+    return base + (uniform_(rng_) < yield - base ? 1 : 0);
+}
+
 void CollisionHandler::processSecondaryEmission(
     ParticleArray& electrons,
     const ParticleManager::HitInfo& ionHits,
+    const ParticleManager::HitInfo& electronHits,
     const Grid3D& grid,
     const SimParams& params) {
 
-    if (ionHits.hitIndices.empty()) return;
+    const GridMaterial& mat = gridMaterial(params.gridMaterial);
+    const double s = params.dimScaleFactor > 0 ? params.dimScaleFactor : 1.0;
 
-    double T_see = 2.0; // SEE electron temperature [eV]
-    double sigma = std::sqrt(Q_E * T_see / M_ELECTRON);   // per-component
-
+    // Ion-induced
+    const double gammaP = SEE::ionPotential(IonGas::Xenon, mat);
     for (size_t h = 0; h < ionHits.hitIndices.size(); h++) {
-        if (uniform_(rng_) >= params.seeYield) continue;
+        double gamma;
+        if (params.seeModel == SimParams::SEEModel::Constant) {
+            gamma = params.seeYield;
+        } else {
+            gamma = gammaP;
+            if (params.seeKinetic) {
+                const double Ephys = ionHits.hitEnergies_eV[h] * s;
+                gamma += SEE::ionKinetic(std::sqrt(2.0 * Ephys * Q_E / M_XE));
+            }
+        }
+        emitElectrons(electrons, sampleCount(gamma), ionHits.hitIx[h], ionHits.hitIy[h],
+                      ionHits.hitIz[h], grid, params);
+    }
 
-        const int ix = ionHits.hitIx[h], iy = ionHits.hitIy[h], iz = ionHits.hitIz[h];
-
-        // Outward surface normal: sum of directions to vacuum neighbours.
-        double nx = 0, ny = 0, nz = 0;
-        auto vac = [&](int jx, int jy, int jz) {
-            if (jx < 0 || jy < 0 || jz < 0 || jx >= grid.nx || jy >= grid.ny || jz >= grid.nz)
-                return false;
-            return grid.isBound[grid.idx(jx, jy, jz)] == 0;
-        };
-        if (vac(ix + 1, iy, iz)) nx += 1;  if (vac(ix - 1, iy, iz)) nx -= 1;
-        if (vac(ix, iy + 1, iz)) ny += 1;  if (vac(ix, iy - 1, iz)) ny -= 1;
-        if (vac(ix, iy, iz + 1)) nz += 1;  if (vac(ix, iy, iz - 1)) nz -= 1;
-        double nn = std::sqrt(nx * nx + ny * ny + nz * nz);
-        if (nn == 0.0) { nz = -1.0; nn = 1.0; }   // buried cell: emit upstream
-        nx /= nn; ny /= nn; nz /= nn;
-
-        // Orthonormal basis (t1, t2, n).
-        double ax = std::abs(nx) < 0.9 ? 1.0 : 0.0, ay = 1.0 - ax;
-        double t1x = ay * nz, t1y = -ax * nz, t1z = ax * ny - ay * nx;
-        double tl = std::sqrt(t1x * t1x + t1y * t1y + t1z * t1z);
-        t1x /= tl; t1y /= tl; t1z /= tl;
-        double t2x = ny * t1z - nz * t1y, t2y = nz * t1x - nx * t1z, t2z = nx * t1y - ny * t1x;
-
-        // Flux-weighted half-Maxwellian leaving the surface (cosine law).
-        double vn = sigma * std::sqrt(-2.0 * std::log(std::max(uniform_(rng_), 1e-300)));
-        double v1 = normal_(rng_) * sigma, v2 = normal_(rng_) * sigma;
-
-        // Start one cell out along the normal, in vacuum.
-        double px = ix * grid.dx + nx * grid.dx;
-        double py = iy * grid.dy + ny * grid.dy;
-        double pz = iz * grid.dz + nz * grid.dz;
-
-        electrons.add(px, py, pz,
-                      vn * nx + v1 * t1x + v2 * t2x,
-                      vn * ny + v1 * t1y + v2 * t2y,
-                      vn * nz + v1 * t1z + v2 * t2z,
-                      Species::Electron, params.macroWeight);
+    // Electron-induced (Vaughan)
+    if (params.seeModel != SimParams::SEEModel::Analytic || !params.seeFromElectrons) return;
+    for (size_t h = 0; h < electronHits.hitIndices.size(); h++) {
+        const int ix = electronHits.hitIx[h], iy = electronHits.hitIy[h], iz = electronHits.hitIz[h];
+        double theta = 0.0, n[3];
+        if (h < electronHits.hitVx.size() && grid.surfaceNormal(ix, iy, iz, n)) {
+            const double vx = electronHits.hitVx[h], vy = electronHits.hitVy[h], vz = electronHits.hitVz[h];
+            const double v = std::sqrt(vx * vx + vy * vy + vz * vz);
+            if (v > 0.0)
+                theta = std::acos(std::clamp(-(vx * n[0] + vy * n[1] + vz * n[2]) / v, 0.0, 1.0));
+        }
+        const double delta = SEE::vaughan(electronHits.hitEnergies_eV[h] * s, theta, mat);
+        emitElectrons(electrons, sampleCount(delta), ix, iy, iz, grid, params);
     }
 }
 

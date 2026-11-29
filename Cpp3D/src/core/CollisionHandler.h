@@ -25,13 +25,19 @@ public:
     void processCEX(ParticleArray& ions, const Grid3D& grid,
                     const SimParams& params);
 
-    // Secondary electron emission from grid impacts
+    // Secondary electron emission from ion and electron impacts on the grids
+    // (models in core/SecondaryEmission.h, selected by params.seeModel)
     void processSecondaryEmission(ParticleArray& electrons,
                                   const ParticleManager::HitInfo& ionHits,
+                                  const ParticleManager::HitInfo& electronHits,
                                   const Grid3D& grid,
                                   const SimParams& params);
 
 private:
+    void emitElectrons(ParticleArray& electrons, int count, int ix, int iy, int iz,
+                       const Grid3D& grid, const SimParams& params);
+    int sampleCount(double yield);
+
     std::mt19937 rng_;
     std::normal_distribution<double> normal_;
     std::uniform_real_distribution<double> uniform_;

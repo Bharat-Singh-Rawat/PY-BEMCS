@@ -153,7 +153,7 @@ bool Simulator3D::step(const SimParams& params) {
     }
 
     // ── G. Secondary electron emission ─────────────────────────────────
-    collisions_.processSecondaryEmission(electrons_, ionHits, grid_, p);
+    collisions_.processSecondaryEmission(electrons_, ionHits, electronHits, grid_, p);
 
     // ── H. Sputtering / erosion ────────────────────────────────────────
     if (p.simMode == SimParams::Both || p.simMode == SimParams::Erosion) {

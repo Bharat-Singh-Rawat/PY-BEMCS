@@ -9,6 +9,9 @@
 #include "core/CollisionHandler.h"
 #include "core/SputteringModel.h"
 #include "core/Materials.h"
+#include "core/SecondaryEmission.h"
+#include <random>
+#include <algorithm>
 #include "core/ThermalSolver3D.h"
 #include "core/Simulator3D.h"
 #include "geometry/Voxelizer.h"
@@ -604,6 +607,41 @@ int main() {
         const double y0 = SputteringModel::sputterYield(300, 1.0, p);
         const double y60 = SputteringModel::sputterYield(300, 0.5, p);
         near(y60 / y0, SputteringModel::angularWei(PI / 3, Mo), 1e-12, "selector applies angle");
+    });
+
+    // 19. Secondary electron emission models.
+    run("SEE: Baragiola, measured yields, Vaughan, Chung-Everhart", [] {
+        const auto& Mo = gridMaterial(GridMaterialId::Molybdenum);
+        const auto& C = gridMaterial(GridMaterialId::Graphite);
+        // Baragiola gamma_p = 0.032 (0.78 Ei - 2 phi), phi = 4.6 eV
+        near(SEE::ionPotentialBaragiola(15.7596, 4.6), 0.0989, 5e-4, "Baragiola Ar+ Mo");
+        near(SEE::ionPotentialBaragiola(12.1298, 4.6), 0.0084, 5e-4, "Baragiola Xe+ Mo");
+        check(SEE::ionPotential(IonGas::Xenon, C) == 0.0, "Baragiola Xe+ graphite = 0 (below cut-off)");
+        // Measured values take precedence (Hagstrum 1956, clean Mo)
+        near(SEE::ionPotential(IonGas::Xenon, Mo), 0.022, 1e-12, "Xe+ Mo measured");
+        near(SEE::ionPotential(IonGas::Argon, Mo), 0.122, 1e-12, "Ar+ Mo measured");
+        // Kinetic emission: zero below 3e4 m/s (a 300 eV Xe ion is ~21 km/s)
+        check(SEE::ionKinetic(std::sqrt(2 * 300 * Q_E / M_XE)) == 0.0, "no kinetic SEE at 300 eV Xe");
+        // Vaughan: peak delta_max at E_max for normal incidence
+        near(SEE::vaughan(Mo.vaughanEmax_eV, 0.0, Mo), Mo.vaughanDeltaMax, 1e-12, "Vaughan peak");
+        check(SEE::vaughan(10.0, 0.0, Mo) == 0.0, "Vaughan zero below E0");
+        check(SEE::vaughan(200, 0.0, Mo) < SEE::vaughan(500, 0.0, Mo), "Vaughan rises to E_max");
+        check(SEE::vaughan(2000, 0.0, Mo) < SEE::vaughan(500, 0.0, Mo), "Vaughan falls after E_max");
+        check(SEE::vaughan(500, 1.0, Mo) > SEE::vaughan(500, 0.0, Mo), "Vaughan larger at oblique incidence");
+        // Chung-Everhart sampler: median phi (untruncated), peak near phi/3
+        std::mt19937 rng(7); std::uniform_real_distribution<double> U(0, 1);
+        const double phi = 4.6;
+        std::vector<double> e(200000);
+        for (auto& x : e) x = SEE::chungEverhartEnergy(phi, 1.0 - U(rng), 1e9);
+        std::nth_element(e.begin(), e.begin() + e.size() / 2, e.end());
+        near(e[e.size() / 2] / phi, 1.0, 0.02, "Chung-Everhart median = phi");
+        std::vector<int> hist(60, 0);
+        for (double x : e) if (x < 6.0) hist[static_cast<int>(x / 0.1)]++;
+        const int peak = static_cast<int>(std::max_element(hist.begin(), hist.end()) - hist.begin());
+        near((peak + 0.5) * 0.1, phi / 3.0, 0.25, "Chung-Everhart peak = phi/3");
+        double emax = 0;
+        for (int k = 0; k < 10000; k++) emax = std::max(emax, SEE::chungEverhartEnergy(phi, 1.0 - U(rng)));
+        check(emax <= 50.0 + 1e-9, "Chung-Everhart capped at 50 eV", emax, 50);
     });
 
     std::printf("\n%d checks, %d failures\n", g_checks, g_failures);

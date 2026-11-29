@@ -170,9 +170,20 @@ struct SimParams {
     bool   downstreamNeumann = false;
     double downstreamV_V     = 0.0;
 
-    // Ion-induced secondary electron yield (Xe+ on Mo is ~0.02, dominated by
-    // potential emission and nearly energy-independent below a few keV).
-    double seeYield        = 0.02;
+    // Secondary electron emission (core/SecondaryEmission.h):
+    //  Analytic - ion-induced: measured potential-emission yield of the
+    //             material (Hagstrum 1956) or Baragiola's formula, plus
+    //             optional kinetic emission; electron-induced: Vaughan model;
+    //             emitted energies: Chung-Everhart
+    //  Constant - fixed ion-induced yield seeYield, no electron-induced SEE
+    enum class SEEModel { Analytic, Constant };
+    SEEModel seeModel = SEEModel::Analytic;
+    double seeYield        = 0.02;    // Constant model only
+    // Ion kinetic emission gamma_k = a (v - v_th), a = 0.5e-5 s/m,
+    // v_th = 3e4 m/s (heavy ions on metals, Assink 2026; no Xe-Mo data).
+    // Off by default: CEX ions hitting the accel grid are below v_th.
+    bool   seeKinetic       = false;
+    bool   seeFromElectrons = true;   // Vaughan electron-induced SEE
 
     // Total hemispherical emissivity of the grid material (Mo ~0.1-0.3).
     double emissivity      = 0.2;
