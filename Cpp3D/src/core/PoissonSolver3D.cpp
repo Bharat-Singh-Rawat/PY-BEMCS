@@ -202,9 +202,13 @@ void PoissonSolver3D::solveWithBoltzmann(Grid3D& grid, const SimParams& params,
         //   -lap V = rho_i/eps0 - kE*e(Vk) - kE*e(Vk)/Te * (V - Vk)
         //   => (-lap + c) V = rho_i/eps0 - kE*e(Vk) + c*Vk,  c = kE*e(Vk)/Te
         // (c = 0 where V >= Vp, where the density is capped at n0).
-        // Plume electrons downstream of the last grid (same Newton form,
-        // exponent capped at 20 so a large unneutralised hump cannot
-        // overflow; above the cap the density is held constant).
+        // Plume electrons downstream of the last grid, n = n_inf exp((V-Vp)/Te),
+        // capped at exp(3) n_inf (~20x, ample for quasi-neutrality inside the
+        // beam) and held constant above the cap, like the upstream electrons.
+        // A cap of exp(20) let the density jump ~5e8-fold where the potential
+        // was well above Vp (e.g. when the beam front first reaches the
+        // downstream boundary with the plume referenced to a fixed Vp); the
+        // Newton step then overshot and produced ~1e9 V/m field spikes.
         const double kP = Q_E * grid.plumeDensity / EPS_0;
         const double TeP = grid.plumeTe, VP = grid.plumeV;
         const int izPlume = static_cast<int>(std::ceil(grid.plumeZStart_mm / grid.dz));
@@ -217,9 +221,10 @@ void PoissonSolver3D::solveWithBoltzmann(Grid3D& grid, const SimParams& params,
             double s = grid.rho[i] / EPS_0 - kE * e;
             if (kP > 0.0 && i / nxy >= izPlume) {
                 const double x = (V - VP) / TeP;
-                const double ep = std::exp(std::min(x, 20.0));
+                constexpr double xCap = 3.0;
+                const double ep = std::exp(std::min(x, xCap));
                 s -= kP * ep;
-                if (x < 20.0) c += kP * ep / TeP;
+                if (x < xCap) c += kP * ep / TeP;
             }
             c_[i]   = c;
             src_[i] = s + c * V;

@@ -106,6 +106,14 @@ public:
 
     // Check if position is inside a boundary cell
     bool isInsideBoundary(double px, double py, double pz) const;
+
+    // Outward unit normal of the electrode surface at solid node (ix,iy,iz),
+    // from the vacuum nodes within a radius of 3 cells (sum of the offset
+    // vectors to them). Resolves inclined surfaces (aperture barrels,
+    // chamfers, eroded grooves), not only the 6 axis directions. Returns
+    // false for a node with no vacuum nearby (buried). Each vacuum offset is
+    // weighted by 1/r so the nearest vacuum dominates.
+    bool surfaceNormal(int ix, int iy, int iz, double n[3]) const;
 };
 
 } // namespace BEMCS

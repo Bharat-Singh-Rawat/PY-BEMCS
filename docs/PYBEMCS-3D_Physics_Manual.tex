@@ -1,0 +1,1063 @@
+% =====================================================================
+%  PYBEMCS-3D Physics Manual
+%  Compile with:  xelatex PYBEMCS-3D_Physics_Manual.tex  (run twice)
+% =====================================================================
+\documentclass[11pt,a4paper]{article}
+
+\usepackage{iftex}
+\ifXeTeX
+  \usepackage{fontspec}
+\else
+  \usepackage[utf8]{inputenc}
+  \usepackage[T1]{fontenc}
+\fi
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{longtable}
+\usepackage{tabularx}
+\usepackage[margin=1in]{geometry}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{enumitem}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage{hyperref}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue!60!black,
+    urlcolor=blue!60!black,
+    citecolor=blue!60!black,
+    pdftitle={PYBEMCS-3D Physics Manual},
+    pdfauthor={Dr. Bharat Singh Rawat}
+}
+
+\setlength{\headheight}{14pt}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{PYBEMCS-3D Physics Manual}
+\fancyhead[R]{\thepage}
+\fancyfoot[C]{\small 3D Beam Extraction \& Monte Carlo Simulator}
+
+\titleformat{\section}{\Large\bfseries\color{blue!50!black}}{\thesection}{1em}{}
+\titleformat{\subsection}{\large\bfseries\color{blue!40!black}}{\thesubsection}{1em}{}
+\titleformat{\subsubsection}{\normalsize\bfseries\color{blue!30!black}}{\thesubsubsection}{1em}{}
+
+\setlength{\emergencystretch}{2em}
+\newcommand{\BEMCS}{PYBEMCS-3D}
+\newcommand{\impl}[1]{\par\smallskip\noindent\colorbox{gray!12}{\parbox{\dimexpr\linewidth-2\fboxsep}{\small\textbf{Implementation:} #1}}\par\smallskip}
+\newcommand{\unv}{\textcolor{red!70!black}{\textbf{[UNVERIFIED]}}}
+\newcommand{\note}[1]{\par\noindent\textcolor{orange!70!black}{\textbf{Code note.}} #1\par}
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\dd}{\mathrm{d}}
+\renewcommand{\vec}[1]{\mathbf{#1}}
+
+\lstset{
+    basicstyle=\small\ttfamily,
+    backgroundcolor=\color{gray!10},
+    frame=single,
+    breaklines=true,
+    captionpos=b
+}
+
+\begin{document}
+
+% ---------------------- TITLE ----------------------
+\begin{titlepage}
+\centering
+\vspace*{1.5cm}
+
+{\Huge\bfseries 3D Beam Extraction \&\\[0.3em] Monte Carlo Simulator \par}
+\vspace{0.4cm}
+{\Large\bfseries (\BEMCS)\par}
+
+\vspace{1.0cm}
+{\large\textit{Physics Reference Manual: models, equations, numerical methods,\\ parameters, sources and validation}\par}
+
+\vspace{1.8cm}
+{\large\textbf{Author:}\par}
+{\large Dr.~Bharat Singh Rawat\par}
+
+\vspace{1.2cm}
+{\normalsize C++ code, branch \texttt{erosion-models}\par}
+\vspace{0.2cm}
+{\normalsize \today\par}
+
+\vfill
+\hrule
+\vspace{0.5em}
+{\small 3D electrostatic Particle-in-Cell with Poisson--Boltzmann field solve, charge-exchange MCC, sputter erosion with dynamic cell removal, secondary electron emission, implicit grid thermal model and STEP/CAD import}
+\end{titlepage}
+
+% ---------------------- ABSTRACT ----------------------
+\begin{center}
+{\Large\bfseries Abstract}
+\end{center}
+\vspace{0.5em}
+
+\BEMCS{} is a three-dimensional electrostatic Particle-in-Cell (PIC) code with Monte Carlo collisions for the extraction of ion beamlets through the grids of gridded ion thrusters and for the erosion of those grids. This manual describes every physics model that the C++ source actually implements: the equations as coded, the numerical method, the default parameters, the literature sources and the unit test or benchmark that checks each model. It was written from the source code (\code{Cpp3D/src/core}, \code{Cpp3D/src/geometry}) and the test suite (\code{Cpp3D/tests/test\_physics.cpp}). Where a code comment and the code's behaviour differ, the manual follows the behaviour and says so in a \emph{Code note}; Appendix~\ref{app:discrepancies} collects these notes. Parameters that the research notes behind the sputtering and secondary-emission models could not confirm in a readable source are marked \unv.
+
+\vspace{1em}
+\hrule
+\vspace{1em}
+
+\tableofcontents
+\newpage
+
+% =====================================================================
+\section{Introduction and Scope}
+% =====================================================================
+
+\subsection{What the code models}
+
+\BEMCS{} simulates one aperture (or a CAD section with a few apertures) of a multi-aperture ion-optics system in three dimensions. Each time step:
+\begin{itemize}[nosep]
+  \item injects macro-ions from the discharge plasma at the Bohm flux;
+  \item deposits their charge on a uniform node grid;
+  \item solves the non-linear Poisson--Boltzmann equation for the potential, with Boltzmann electrons upstream and an optional Boltzmann plume electron fluid downstream;
+  \item advances all particles with the Boris scheme;
+  \item detects impacts on electrodes without tunnelling;
+  \item applies ion-impact heating to an implicit thermal model of the grids;
+  \item emits secondary electrons from ion and electron impacts;
+  \item accumulates sputter damage, removes eroded cells and re-solves the field;
+  \item converts beam ions to slow charge-exchange (CEX) ions by Monte Carlo collisions with a uniform background neutral gas.
+\end{itemize}
+The geometry is either the built-in parametric multi-grid stack (circular apertures with optional chamfer) or electrodes imported from a STEP file and voxelised onto the PIC grid.
+
+\subsection{Relation to the Python 2D code}
+
+\BEMCS{} is the 3D C++ extension of the Python code PY-BEMCS (2D3V, described in \code{docs/PY-BEMCS\_Manual.tex}). The two codes are independent implementations. The 3D code does not use the Python code's non-uniform multi-zone mesh, Picard/Newton switching, Matsunami yield, Roy neutral plume model or thermo-mechanical deflection. Everything in this manual refers to the C++ code only.
+
+\subsection{Coordinate convention and units}
+
+\begin{itemize}[nosep]
+  \item The $z$ axis is the beam (extraction) axis. The plasma face is at $z=0$ and the downstream boundary at $z=L_z$.
+  \item The $x$ and $y$ faces of the box are symmetry planes of a periodic aperture array (Section~\ref{sec:bc}).
+  \item The aperture axis of the built-in geometry is at $(x,y) = (L_x/2, L_y/2)$.
+  \item \textbf{Positions} and all lengths in the parameter set are in \textbf{millimetres}. Velocities are in $\mathrm{m/s}$, the time step in seconds, potentials in volts, temperatures of charged species in eV, the neutral temperature in kelvin, densities in $\mathrm{m^{-3}}$. The kinematic update converts with a factor $10^3$: $x_{\text{mm}} \mathrel{+}= v\,\Delta t \cdot 10^3$.
+  \item The field solver works in SI: it converts the cell size to metres ($h = \Delta x \cdot 10^{-3}$) internally.
+\end{itemize}
+
+
+\subsection{Physical constants}
+
+\begin{center}
+\small
+\begin{tabular}{lll}
+\toprule
+Symbol & Value & Code name (\code{core/Constants.h}) \\
+\midrule
+$e$ & $1.602176634\times10^{-19}\,\mathrm{C}$ & \code{Q\_E} \\
+$\varepsilon_0$ & $8.8541878128\times10^{-12}\,\mathrm{F/m}$ & \code{EPS\_0} \\
+$k_B$ & $1.380649\times10^{-23}\,\mathrm{J/K}$ & \code{K\_B} \\
+amu & $1.66053906660\times10^{-27}\,\mathrm{kg}$ & \code{AMU} \\
+$M$ (Xe$^+$) & $131.293$ amu & \code{M\_XE} \\
+$m_e^*$ (artificial electron mass) & $M/100$ & \code{M\_ELECTRON} \\
+$\sigma_{SB}$ & $5.670374419\times10^{-8}\,\mathrm{W\,m^{-2}\,K^{-4}}$ & \code{SIGMA\_SB} \\
+$N_A$ & $6.02214076\times10^{23}\,\mathrm{mol^{-1}}$ & \code{AVOGADRO} \\
+\bottomrule
+\end{tabular}
+\end{center}
+The ion mass is hard-wired to xenon. The electron mass is \emph{artificial}: $m_e^* = M_{\mathrm{Xe}}/100 \approx 1.31$~amu, about 2400 times the real electron mass. Every kinetic electron in the code (secondary electrons, neutraliser electrons, RF source electrons) is pushed with this mass. The Boltzmann electron fluids in the field solve are not affected.
+
+\subsection{Order of operations in one time step}\label{sec:loop}
+
+\code{Simulator3D::step} executes, in this order:
+\begin{enumerate}[nosep]
+  \item \textbf{RF modulation} (if enabled): update the Dirichlet values of the RF electrode and re-solve the field (3 Newton iterations, 1000 CG iterations).
+  \item \textbf{Injection}: source ions; RF source electrons (only if RF is enabled); neutraliser electrons (only if \code{neutRate}${}>0$).
+  \item \textbf{Charge deposition} of ions ($+e$) and kinetic electrons ($-e$) with CIC weights; conversion to density on boundary nodes.
+  \item \textbf{Plume model update} (density and reference potential of the plume electron fluid).
+  \item \textbf{Poisson--Boltzmann solve}: at most 5 Newton iterations with at most 1000 CG iterations each, warm-started from the previous potential.
+  \item \textbf{Boris push} of ions ($q/m = e/M$) and electrons ($q/m = -e/m_e^*$).
+  \item \textbf{Boundary handling and hit detection} for ions and electrons; electrode ion-current diagnostic.
+  \item \textbf{Thermal step} (mode \emph{Both} or \emph{Thermal}).
+  \item \textbf{Secondary electron emission} from the ion and electron hits of this step.
+  \item \textbf{Sputter damage} (mode \emph{Both} or \emph{Erosion}); if cells were removed, rebuild the interior mask and re-solve the field (10 Newton, 2000 CG iterations).
+  \item \textbf{CEX collisions}.
+\end{enumerate}
+\note{The class comment in \code{Simulator3D.h} lists the order as ``inject $\to$ accumulate $\to$ solve fields $\to$ push $\to$ collisions $\to$ sputtering $\to$ thermal $\to$ cleanup''. The code runs thermal before SEE and sputtering, and CEX last, as listed above.}
+
+\subsection{Default parameters}
+
+Table~\ref{tab:defaults} lists the defaults of the parameter structure \code{SimParams} (\code{core/Particle.h}). The GUI and the example programs override many of them.
+
+\begin{longtable}{p{4.6cm}p{2.6cm}p{7.2cm}}
+\caption{Defaults of \code{SimParams}.}\label{tab:defaults}\\
+\toprule
+Parameter & Default & Meaning \\
+\midrule
+\endfirsthead
+\toprule
+Parameter & Default & Meaning \\
+\midrule
+\endhead
+\code{plasmaDensity} & $10^{17}\,\mathrm{m^{-3}}$ & upstream plasma density $n_0$ \\
+\code{electronTemp\_eV} & 3 & upstream $T_e$ [eV] \\
+\code{ionTemp\_eV} & 2 & source ion temperature $T_i$ [eV] \\
+\code{neutralTemp\_K} & 300 & neutral temperature $T_n$ [K] \\
+\code{neutralDensity} & $10^{20}\,\mathrm{m^{-3}}$ & neutral density $n_n$ up to the last grid's exit face \\
+\code{neutralDensity}\-\code{Downstream} & $-1$ & neutral density downstream of the last grid; $<0$ = same as \code{neutralDensity} \\
+\code{Lx, Ly, Lz} & 3, 3, 10 mm & domain size \\
+\code{dx, dy, dz} & 0.05 mm & node spacing \\
+\code{firstGridZ\_mm} & 1.0 & $z$ of the first grid's upstream face \\
+\code{dimScaleFactor} & 1 & dimensional scaling factor $s$ (Section~\ref{sec:scaling}) \\
+\code{accelFactor} & 1 & erosion/thermal time acceleration $A_f$ \\
+\code{cellFailThreshold} & 1.0 & sputtered fraction at which a cell is removed \\
+\code{gridMaterial} & Molybdenum & Mo, graphite or Ti \\
+\code{sputterYield} & EcksteinFit & EcksteinFit, YamamuraTawara, Legacy \\
+\code{sputterAngular} & Wei & Wei, Yamamura, None \\
+\code{macroWeight} & $3\times10^5$ & overwritten at domain build (Section~\ref{sec:weight}) \\
+\code{rfEnable} & false & RF co-extraction \\
+\code{rfGridIndex, rfFreqMHz, rfAmplitudeV} & 0, 13.56, 500 & RF electrode, frequency, amplitude \\
+\code{neutRate} & 0 & neutraliser macro-electrons per step \\
+\code{neutElectronTemp} & 5 & neutraliser electron temperature [eV] \\
+\code{neutX\_mm, neutR\_mm} & 9, 3 & neutraliser $z$ position and disc radius \\
+\code{plasmaOffset\_V} & 20 & plasma potential above the first grid [V] \\
+\code{dt} & $10^{-9}\,\mathrm{s}$ & time step \\
+\code{downstreamNeumann} & false & $z=L_z$: Dirichlet (false) or Neumann \\
+\code{downstreamV\_V} & 0 & Dirichlet value at $z=L_z$ \\
+\code{seeModel} & Analytic & Analytic or Constant \\
+\code{seeYield} & 0.02 & ion-induced yield of the Constant model \\
+\code{seeKinetic} & false & add ion kinetic emission \\
+\code{seeFromElectrons} & true & electron-induced SEE (Vaughan) \\
+\code{emissivity} & 0.2 & total hemispherical emissivity \\
+\code{rngSeed} & 0 & 0 = non-deterministic \\
+\code{plumeElectrons} & true & downstream Boltzmann electrons \\
+\code{plumeTe\_eV, plumeV\_V} & 2, 0 & plume $T_{e\infty}$, reference $V_\infty$ \\
+\code{plumeDensity} & $-1$ & $n_\infty$; $\le 0$ = automatic \\
+\code{plumeFloating} & false & charge-balanced floating plume \\
+\code{injectFullCrossSection} & false & inject over the whole upstream face \\
+\code{injectBox} & false & inject over a rectangle \code{injectX0..X1, injectY0..Y1} \\
+\code{simMode} & Both & Both, Thermal, Erosion \\
+\code{B\_external} & $(0,0,0)$ T & uniform magnetic field \\
+\bottomrule
+\end{longtable}
+
+Per grid (\code{GridOptic}): voltage (0~V), thickness (1~mm), gap to the next grid (1~mm), aperture radius (1~mm), chamfer angle ($0^\circ$).
+
+% =====================================================================
+\section{Domain, Grid and Geometry}
+% =====================================================================
+
+\subsection{Structured node grid}
+
+All fields live on the nodes of a uniform Cartesian grid. The node counts are rounded, not truncated:
+\begin{equation}
+n_x = \operatorname{round}(L_x/\Delta x) + 1,\quad n_y = \operatorname{round}(L_y/\Delta y) + 1,\quad n_z = \operatorname{round}(L_z/\Delta z) + 1,
+\end{equation}
+and the domain is then snapped to the lattice, $L_x = (n_x-1)\Delta x$ etc. Node $(i,j,k)$ sits at $(i\Delta x, j\Delta y, k\Delta z)$ and has the flat index $k\,n_y n_x + j\,n_x + i$.
+
+Each node carries: the potential $V$, the charge density $\rho$, the Dirichlet value $V_{\text{fixed}}$, the temperature $T$, the damage fraction $D$, the field components $E_{x,y,z}$ and $B_{x,y,z}$ (initialised to the uniform \code{B\_external}), a solid flag \code{isBound} and an interior flag. Every electrode $k$ also has a node mask, and an immutable copy of the masks taken at domain build (\code{originalGridMasks}) is kept for erosion diagnostics.
+
+A node is a \textbf{Dirichlet node} if it is solid (electrode or plasma face) or if it lies on $z=L_z$ and the downstream boundary is Dirichlet (\code{Grid3D::isFixed}).
+
+\impl{\code{core/Grid3D.cpp}: \code{Grid3D::initialize}, \code{Grid3D::idx}, \code{Grid3D::isFixed}.}
+
+\subsection{Built-in multi-aperture grids}
+
+The built-in geometry stacks the grids along $z$, starting at $z_1 = $ \code{firstGridZ\_mm}. Grid $g$ occupies $z \in [z_g, z_g + t_g]$, and the next grid starts at $z_{g+1} = z_g + t_g + \ell_g$ ($\ell_g$ = gap). Within the slab a node is solid if its distance $r$ from the axis $(L_x/2, L_y/2)$ satisfies
+\begin{equation}
+r \ge R_g(z) = r_g + (z - z_g)\tan\theta_{c,g},
+\end{equation}
+where $r_g$ is the aperture radius and $\theta_{c,g}$ the chamfer angle. The aperture therefore opens downstream for a positive chamfer. Solid nodes get $V_{\text{fixed}} = V_g$.
+
+The whole $z=0$ plane is solid and held at the \textbf{plasma potential}
+\begin{equation}
+V_p = V_1 + V_{\text{offset}},
+\end{equation}
+where $V_1$ is the first grid's voltage and $V_{\text{offset}}$ is \code{plasmaOffset\_V} (default 20~V). With no grids defined, $V_p = 1000 + V_{\text{offset}}$. If the downstream boundary is Dirichlet, the non-solid nodes of $z = L_z$ get $V_{\text{fixed}}$ = \code{downstreamV\_V}.
+
+\impl{\code{core/Grid3D.cpp}: \code{Grid3D::buildDomain}.}
+
+\subsection{CAD import}\label{sec:cad}
+
+\subsubsection{STEP import and tessellation}
+
+STEP files are read with OpenCASCADE~\cite{occt} (\code{STEPControl\_Reader}) when the code is built with \code{USE\_OCCT}. Each solid gets a body id, in the order the solids appear in the file. The faces of each solid are tessellated by \code{BRepMesh\_IncrementalMesh} with a chordal tolerance \code{meshDeflection} [mm] and an angular tolerance (default $0.5\times$ the chordal tolerance). The importer keeps the triangle normals (flipped for reversed faces), CAD face ids, body ids and the CAD edges as polylines for picking in the GUI.
+
+\textbf{Section import.} For large assemblies only solids whose bounding box intersects a region are tessellated (\code{setRegion}); body ids still count every solid, so they do not change with the region. \code{setClipBox} additionally cuts every selected solid to a box with an OpenCASCADE boolean common. The box may be rotated about a $z$-parallel line through $(c_x, c_y)$ so that the hole lattice lines up with the box. In region mode interior face vertices are disabled (\code{InternalVerticesMode = false}), because the voxeliser needs only an accurate boundary.
+
+\note{The header says ``Units are converted to mm''. The importer applies no conversion itself. The GUI import dialog multiplies all vertices by a user-chosen unit scale factor (mm, m or in) after import.}
+
+\impl{\code{geometry/STEPImporter.cpp}: \code{STEPImporter::import}, \code{setRegion}, \code{setClipBox}; GUI scale in \code{gui/GeometryImportDialog.cpp}.}
+
+\subsubsection{Scanline voxeliser}
+
+Each body is turned into a node mask by a scanline (ray-parity) voxeliser. For every row $(j,k)$ of nodes a ray is cast along $+x$ at
+\begin{equation}
+y = y_0 + j\Delta y + \epsilon_y,\qquad z = z_0 + k\Delta z + \epsilon_z,\qquad \epsilon_y = 1.234567\times10^{-4}\Delta y,\; \epsilon_z = 2.718281\times10^{-4}\Delta z .
+\end{equation}
+The small irrational offsets keep the ray off mesh edges and vertices, where a naive test counts a crossing twice. Each triangle is tested with a 2D barycentric test in the $(y,z)$ projection (edge-on triangles are skipped). The crossing abscissae are sorted, and the nodes between successive pairs $x_{2m} \le x \le x_{2m+1}$ are inside (even--odd rule). Triangles are bucketed by the rows their $(y,z)$ bounding box covers, so each row tests only nearby triangles.
+
+\impl{\code{geometry/Voxelizer.cpp}: \code{voxelizeBodies}. Validated by test 14 (Table~\ref{tab:tests}).}
+
+\subsubsection{Electrodes, stacking and emitter}
+
+\code{buildCadDomain} turns the imported mesh plus per-body voltages into the PIC domain:
+\begin{enumerate}[nosep]
+  \item Only bodies with an assigned voltage are electrodes; other solids are skipped and counted.
+  \item \textbf{Beam direction.} If an emitter is given and its $z$ midpoint lies downstream of the mean electrode midpoint, the whole geometry is mirrored in $z$, so the plasma is always upstream (low $z$).
+  \item \textbf{Stacking.} Electrodes are sorted by their upstream $z$. Bodies whose $z$ ranges overlap are merged into one electrode if they have the same voltage; if their voltages differ the import is rejected (electrodes must be stacked along $z$).
+  \item \textbf{Transverse domain.} The electrodes' $x$/$y$ bounding box, or the section box when only a section was imported. Its side walls are the symmetry planes.
+  \item \textbf{Axial domain.} \code{upstream\_mm} (default 1~mm) of plasma before the first electrode and \code{drift\_mm} (default 5~mm) after the last. If the emitter lies upstream of the first electrode by at least 3 cells, the plasma starts at the emitter face instead.
+  \item \textbf{Cell size.} User value, or automatic $h = \max(\min(L_x, L_y, L_z)/100,\; 0.01~\text{mm})$. The import is rejected if the estimated cell count exceeds \code{maxCells} (default $10^7$).
+  \item \textbf{Parameter set.} \code{firstGridZ\_mm}, and for each electrode a \code{GridOptic} with its voltage, thickness $z_1 - z_0$ and gap to the next electrode (1~mm after the last). Injection defaults to the full cross-section.
+  \item \textbf{Emitter footprint.} The emitter's $x$/$y$ box is clipped to the domain. If it covers less than 99\% of the cross-section, ions are injected only over it (\code{injectBox}). An emitter that does not overlap the domain is rejected.
+  \item Each body is voxelised on the PIC grid; the masks of bodies merged into one electrode are OR-ed.
+\end{enumerate}
+
+\impl{\code{geometry/CadDomain.cpp}: \code{buildCadDomain}. Validated by test 16.}
+
+\subsection{Domain from masks}
+
+\code{Simulator3D::buildDomainFromMasks} builds the PIC domain from one node mask and one voltage per electrode (the CAD path). It sets the solid flags and Dirichlet values from the masks, then applies the same plasma face at $z=0$ and downstream plane as the built-in path. \code{params.grids} must still describe the electrode $z$ extents and voltages, because the plasma potential $V_p$, the CEX region, the plume start and the diagnostics use them. Test 13 checks that the masks of the built-in geometry fed through this path give identical boundary masks, voltages and potential. The GUI refuses CAD import when dimensional scaling is active.
+
+\impl{\code{core/Simulator3D.cpp}: \code{buildDomainFromMasks}, \code{finishBuild}.}
+
+% =====================================================================
+\section{Field Solve}
+% =====================================================================
+
+\subsection{Poisson--Boltzmann equation}
+
+The potential satisfies
+\begin{equation}\label{eq:pb}
+-\nabla^2 V = \frac{1}{\varepsilon_0}\Big[\rho - e\,n_0\exp\!\Big(\frac{\min(V,V_p) - V_p}{T_e}\Big) - e\,n_\infty \exp\!\Big(\frac{V - V_\infty}{T_{e\infty}}\Big)\,H(z - z_{\text{exit}})\Big],
+\end{equation}
+where
+\begin{itemize}[nosep]
+  \item $\rho$ is the charge density deposited by the macro-particles (ions positive, kinetic electrons negative);
+  \item the second term is the upstream Boltzmann electron fluid. Its density is $n_0$ = \code{plasmaDensity}, its temperature $T_e$ = \code{electronTemp\_eV} and its reference potential $V_p$. For $V \ge V_p$ the density is capped at $n_0$;
+  \item the third term is the plume electron fluid (Section~\ref{sec:plume}). It acts only on node layers $k \ge \lceil z_{\text{exit}}/\Delta z \rceil$, where $z_{\text{exit}}$ is the exit face of the last grid. Its exponent is capped at 3 ($n \le e^3 n_\infty \approx 20\,n_\infty$, ample for quasi-neutrality inside the beam): above the cap the plume density is held constant. An earlier cap of 20 let the density jump $\sim5\times10^8$-fold where the potential was well above $V_\infty$ (e.g.\ when the beam front first reaches the downstream boundary with a fixed plume reference); the Newton step then overshot and produced $\sim10^9$~V/m field spikes that threw ions to $>10^8$~eV.
+\end{itemize}
+
+\note{The upstream Boltzmann term is evaluated on every node of the domain, not only upstream of the grids. Downstream of the accelerator grid $V \ll V_p$, so the term is negligible there (e.g.\ $\exp(-1000/3)$), but it is not switched off.}
+
+\subsection{Discretisation and boundary conditions}\label{sec:bc}
+
+The Laplacian is the standard 7-point stencil with $a_x = 1/h_x^2$, $a_y = 1/h_y^2$, $a_z = 1/h_z^2$ and $d_0 = 2(a_x + a_y + a_z)$ ($h$ in metres). The boundary conditions are:
+\begin{itemize}[nosep]
+  \item \textbf{Dirichlet}: solid electrode nodes, the $z=0$ plasma face (at $V_p$), and the $z = L_z$ plane unless \code{downstreamNeumann} is set. Their values are moved to the right-hand side.
+  \item \textbf{Neumann (symmetry)}: the four $x$/$y$ faces always, and $z=L_z$ if \code{downstreamNeumann}. They are implemented with mirror ghost nodes: the neighbour index is reflected, $\mathrm{lo}(0) = 1$, $\mathrm{hi}(n-1) = n-2$.
+\end{itemize}
+To keep the operator symmetric, each row on a Neumann face is multiplied by the node's volume fraction
+\begin{equation}
+w_{ijk} = \prod_{\text{axes}} \begin{cases} 1/2 & \text{node on a face of that axis}\\ 1 & \text{otherwise}\end{cases}
+\end{equation}
+(a finite-volume half cell; $1/4$ on an edge, $1/8$ at a corner). For a free node $i$ the discrete equation is
+\begin{equation}\label{eq:discrete}
+w_i\Big[(d_0 + c_i) V_i - \sum_{\text{axes}} a\,(V_{\text{lo}} + V_{\text{hi}})\Big] = w_i\, S_i ,
+\end{equation}
+where Dirichlet neighbours enter the right-hand side with their fixed values. Dirichlet rows are the identity, $V_i = V_{\text{fixed},i}$, and are imposed exactly at every solve.
+
+\impl{\code{core/PoissonSolver3D.cpp}: \code{applyOperator}, \code{buildRHS}; \code{core/Grid3D.h}: \code{nodeVolumeFraction}.}
+
+\subsection{Newton linearisation and preconditioned CG}
+
+The exponentials are linearised about the current iterate $V^{(m)}$ (Newton's method). With $k_E = e n_0/\varepsilon_0$, $k_P = e n_\infty/\varepsilon_0$,
+\begin{align}
+\eta_i &= \exp\!\big((\min(V_i^{(m)}, V_p) - V_p)/T_e\big),\qquad
+\xi_i = (V_i^{(m)} - V_\infty)/T_{e\infty},\quad \eta_{P,i} = \exp(\min(\xi_i, 3)),\\
+c_i &= \begin{cases} k_E\,\eta_i / T_e & V_i^{(m)} < V_p\\ 0 & \text{otherwise}\end{cases}
+\;+\; \begin{cases} k_P\,\eta_{P,i}/T_{e\infty} & \text{plume node and } \xi_i < 3\\ 0 & \text{otherwise}\end{cases},\\
+S_i &= \frac{\rho_i}{\varepsilon_0} - k_E\,\eta_i - k_P\,\eta_{P,i}\,[\text{plume node}] + c_i V_i^{(m)} .
+\end{align}
+The linear system \eqref{eq:discrete} for $V^{(m+1)}$ has $c_i \ge 0$, so it is symmetric positive definite. It is solved by conjugate gradients with a Jacobi preconditioner, diagonal $w_i(d_0 + c_i)$ (1 on Dirichlet rows). The CG stopping criterion is the relative residual $\lVert r\rVert \le \text{tol}\,\lVert b_{\text{free}}\rVert$, with $\lVert b_{\text{free}}\rVert$ the norm of the right-hand side over free nodes (non-zero even for a Laplace problem, because it contains the Dirichlet contributions). In the Poisson--Boltzmann solve $\text{tol} = 10^{-6}$; in the purely linear solve (\code{solve}, used by the tests) the default is $10^{-8}$.
+
+The Newton loop stops when CG converged and $\max_i |V_i^{(m+1)} - V_i^{(m)}| < 10^{-4}\,T_e$ (in volts), or after the maximum number of Newton iterations. The iteration limits used are:
+
+\begin{center}
+\small
+\begin{tabular}{lcc}
+\toprule
+Call & max Newton & max CG per Newton \\
+\midrule
+Initial solve at domain build (from $V = 0$) & 30 & 5000 \\
+Every time step (warm start) & 5 & 1000 \\
+After RF update of electrode potentials & 3 & 1000 \\
+After cell removal by erosion & 10 & 2000 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\impl{\code{core/PoissonSolver3D.cpp}: \code{solveWithBoltzmann}, \code{conjugateGradient}. Validated by tests 1, 2 and 12.}
+
+\subsection{Electric field}
+
+$\vec{E} = -\nabla V$ is evaluated on the nodes by these rules, per axis:
+\begin{itemize}[nosep]
+  \item on an $x$ or $y$ symmetry face the normal component is zero;
+  \item in vacuum, and at a solid node whose two neighbours along that axis are both vacuum: central difference $-(V_{+} - V_{-})/(2h)$;
+  \item at a solid node with vacuum on one side only: one-sided difference into the vacuum, so the surface node carries the full surface field;
+  \item at a solid node with solid on both sides (inside the conductor): zero;
+  \item $E_z$ at $z=0$: one-sided $-(V_1 - V_0)/h_z$; at $z = L_z$: one-sided if Dirichlet, zero if Neumann. The $z=0$ plasma plane is not treated as metal in these rules.
+\end{itemize}
+Particles see $\vec E$ and $\vec B$ by trilinear interpolation from the 8 surrounding nodes (indices clamped to the domain).
+
+\impl{\code{core/Grid3D.cpp}: \code{computeEField}, \code{interpolate}.}
+
+\subsection{Plume electrons and the floating plume}\label{sec:plume}
+
+Downstream of the exit face of the last grid,
+\begin{equation}
+z_{\text{exit}} = z_1 + \sum_{g=1}^{N} t_g + \sum_{g=1}^{N-1} \ell_g ,
+\end{equation}
+a Boltzmann electron fluid $n = n_\infty \exp((V - V_\infty)/T_{e\infty})$ neutralises the beam as the plume or neutraliser plasma does in a thruster. It is on by default (\code{plumeElectrons}); $T_{e\infty}$ = \code{plumeTe\_eV} (2~eV). Its density and reference potential are updated every step after charge deposition, in one of three modes:
+\begin{enumerate}[nosep]
+  \item \textbf{Fixed}: \code{plumeDensity}${}>0$ gives $n_\infty$ directly; $V_\infty$ = \code{plumeV\_V}.
+  \item \textbf{Automatic} (default, \code{plumeDensity}${}\le 0$): $n_\infty$ is the mean ion density in the last 10\% of the domain,
+  \begin{equation}
+  n_\infty = \frac{\sum_{z_p \ge 0.9 L_z} W_p}{L_x L_y\,(0.1\,L_z)},
+  \end{equation}
+  and $V_\infty$ = \code{plumeV\_V}.
+  \item \textbf{Floating} (\code{plumeFloating}, intended for \code{downstreamNeumann}): $n_\infty$ and $V_\infty$ are set by global charge balance over the plume region. With $N_i = \sum_{z_p \ge z_{\text{exit}}} W_p$, $V_{\max}$ the maximum potential over vacuum plume nodes and $\Delta V_{\text{cell}} = \Delta x\Delta y\Delta z$,
+  \begin{equation}
+  V_\infty = V_{\max},\qquad n_\infty = \frac{N_i}{\sum_{\text{vacuum plume nodes}} \exp\!\big((V_j - V_{\max})/T_{e\infty}\big)\,w_j\,\Delta V_{\text{cell}}} ,
+  \end{equation}
+  so the total Boltzmann electron charge downstream of the last grid equals the total ion charge there. The beam is fully compensated and the plume potential floats.
+\end{enumerate}
+\note{The comment on \code{plumeDensity} says the automatic density is the mean \emph{beam}-ion density. The code sums the weights of all ions in the region, beam and CEX. The floating balance also counts all ions and ignores the charge of kinetic electrons in the plume.}
+
+\impl{\code{core/Simulator3D.cpp}: \code{updatePlumeModel}; plume term in \code{PoissonSolver3D::solveWithBoltzmann}. Validated by test 15.}
+
+% =====================================================================
+\section{Particles}
+% =====================================================================
+
+\subsection{Species and storage}
+
+Particles are stored as structure-of-arrays: position (mm), velocity (m/s), species, weight and an alive flag. Species are \code{Ion} (beam ion), \code{CEX\_Ion}, \code{Electron}; the enum value \code{Neutral} exists but is not used. Ions and electrons are kept in two separate arrays. All macro-particles carry the same weight $W$ (Section~\ref{sec:weight}). Dead particles are removed by compaction after each boundary pass.
+
+\subsection{Ion injection}
+
+Ions enter from the plasma at the Bohm flux reduced by the presheath density drop:
+\begin{equation}
+u_B = \sqrt{\frac{e T_e}{M}},\qquad I_{\text{ion}} = e\,(0.61\,n_0)\,u_B\,A_{\text{inj}} .
+\end{equation}
+The injection area $A_{\text{inj}}$ is one of:
+\begin{itemize}[nosep]
+  \item \textbf{aperture disc} (default): radius $r_{\text{inj}} = \max(r_1 - \Delta x, 0)$, one cell inside the first grid's aperture radius $r_1$, centred on the axis; $A_{\text{inj}} = \pi r_{\text{inj}}^2$;
+  \item \textbf{full cross-section} (\code{injectFullCrossSection}): $A_{\text{inj}} = L_x L_y$; ions that hit the screen grid are lost (this is how the extracted current is set by the sheath and the screen grid);
+  \item \textbf{emitter box} (\code{injectBox}, takes precedence): $A_{\text{inj}} = (x_1 - x_0)(y_1 - y_0)$.
+\end{itemize}
+The expected number of macro-ions per step is $\bar N = I_{\text{ion}}\Delta t/(eW)$. The integer part is injected, plus one more with probability equal to the fractional part. Positions are uniform over the area (for the disc: $r = r_{\text{inj}}\sqrt{U}$, $\phi = 2\pi U'$) at $z = 2\Delta z$. Velocities are
+\begin{equation}
+v_x, v_y \sim \mathcal{N}(0, \sigma_i^2),\qquad v_z = u_B + \mathcal{N}(0, \sigma_i^2),\qquad \sigma_i = \sqrt{e T_i/M}.
+\end{equation}
+\note{The axial velocity is a drifting Gaussian, not a flux-weighted distribution. With the defaults $T_i = 2$~eV and $T_e = 3$~eV, $\sigma_i/u_B = 0.82$, so about 11\% of the injected ions start with $v_z < 0$ and leave through $z=0$ in the next steps.}
+
+\impl{\code{core/ParticleManager.cpp}: \code{injectIons}.}
+
+\subsection{Macro-particle weight}\label{sec:weight}
+
+At domain build the weight is chosen so that about 500 macro-ions are injected per step:
+\begin{equation}
+W = \max\!\Big(\frac{I_{\text{ion}}(A_W)\,\Delta t}{500\,e},\; 1\Big),
+\end{equation}
+where $A_W = L_xL_y$ (full cross-section), the emitter box area, or $\pi r_1^2$ for the aperture disc. $W$ is stored and overrides \code{params.macroWeight} at every step and is the weight of every injected particle. Each particle carries its own weight, which charge deposition, sputter damage, impact heating, electrode currents and secondary emission use. With \code{cexSplit} $=k>1$ every new CEX ion is split into $k$ ions of weight $W/k$ with independent thermal velocities: charge and expected erosion are unchanged, the CEX population (which drives accel-grid erosion) has $k\times$ the samples (test~20).
+
+\note{The comment says ``\textasciitilde500 macro-ions injected per step''. For aperture-disc injection the weight uses the full radius $r_1$ but injection uses $r_1 - \Delta x$, so the mean number per step is $500\,(r_1 - \Delta x)^2/r_1^2$ (e.g.\ 451 for $r_1 = 1$~mm, $\Delta x = 0.05$~mm).}
+
+\impl{\code{core/Simulator3D.cpp}: \code{finishBuild}.}
+
+\subsection{Charge deposition (CIC)}
+
+Each macro-particle deposits $q W/\Delta V_{\text{cell}}$ with the trilinear cloud-in-cell weights~\cite{birdsall}
+\begin{equation}
+\rho_{i+o_x, j+o_y, k+o_z} \mathrel{+}= \frac{q W}{\Delta x\Delta y\Delta z}\,\prod_{a\in\{x,y,z\}} \big(o_a\,w_a + (1 - o_a)(1 - w_a)\big),\qquad o_a \in\{0,1\},
+\end{equation}
+with $w_a$ the fractional position inside the cell. These are the same weights as the field interpolation, so a particle exerts no force on itself. Nodes on the domain faces own only a fraction $w$ of a cell, so after deposition $\rho \leftarrow \rho / w$ on those nodes (\code{finalizeChargeDensity}). Deposition uses atomic adds and runs in parallel.
+
+\impl{\code{core/Grid3D.cpp}: \code{accumulateCharge}, \code{finalizeChargeDensity}; \code{core/ParticleManager.cpp}: \code{accumulateCharge}. Validated by test 3.}
+
+\subsection{Boris pusher}
+
+Velocities are advanced with the Boris scheme~\cite{boris1970,birdsall}. With $\vec E, \vec B$ interpolated at the particle position and $\alpha = (q/m)\Delta t/2$:
+\begin{align}
+\vec v^- &= \vec v^n + \alpha\vec E, \\
+\vec t &= \alpha\vec B,\qquad \vec s = \frac{2\vec t}{1 + |\vec t|^2},\\
+\vec v' &= \vec v^- + \vec v^- \times \vec t,\qquad \vec v^+ = \vec v^- + \vec v'\times\vec s,\\
+\vec v^{n+1} &= \vec v^+ + \alpha\vec E,\qquad \vec x^{n+1} = \vec x^n + \vec v^{n+1}\Delta t \cdot 10^3~[\text{mm}].
+\end{align}
+The magnetic field is uniform (\code{B\_external}); there is no field map. Ions use $q/m = e/M_{\text{Xe}}$, electrons $q/m = -e/m_e^*$ with the artificial mass $m_e^* = M_{\text{Xe}}/100$.
+
+\note{Injected particles are not pushed back half a step; the first push treats the injected velocity as $\vec v^{n}$.}
+
+\impl{\code{core/BorisPusher3D.cpp}: \code{BorisPusher3D::push}. Validated by tests 4 and 5.}
+
+\subsection{Boundary handling and sub-stepped hit detection}
+
+After each push the straight path of the step, from $\vec x_s = \vec x^{n+1} - \vec v^{n+1}\Delta t$ to $\vec x^{n+1}$, is sampled at
+\begin{equation}
+N_s = \max\!\Big(1, \Big\lceil \frac{|\vec x^{n+1} - \vec x_s|}{h_{\min}/2}\Big\rceil\Big),\qquad h_{\min} = \min(\Delta x, \Delta y, \Delta z),
+\end{equation}
+equally spaced points (spacing at most half a cell). At each sample:
+\begin{enumerate}[nosep]
+  \item if $z < 0$ or $z > L_z$ the particle is \textbf{absorbed} (lost);
+  \item $x$ and $y$ are folded into $[0, L]$ by mirror reflection (up to 4 folds), tracking the mirror parity;
+  \item if the nearest node is solid the particle has \textbf{hit} an electrode there.
+\end{enumerate}
+A particle that crosses a one-cell electrode within one step is therefore still detected (anti-tunnelling, test 7). Particles that survive get the side-wall reflection applied to their end point: position folded and the corresponding velocity component reversed (\textbf{specular reflection} at the symmetry planes). NaN positions are removed.
+
+For each hit not on the plasma face ($z_{\text{hit}} > \Delta z$) the code records the impact node (nearest node to the hit sample), the kinetic energy $E = \tfrac12 m |\vec v^{n+1}|^2/e$ in eV, the velocity mirrored into the frame of the impact point, and the species. These records drive the thermal, SEE and sputtering models and the electrode-current diagnostic.
+
+\impl{\code{core/ParticleManager.cpp}: \code{removeDeadParticles}. Validated by test 7.}
+
+% =====================================================================
+\section{Collisions: Charge Exchange}\label{sec:cex}
+% =====================================================================
+
+Resonant charge exchange Xe$^+$ + Xe $\to$ Xe + Xe$^+$ is modelled by Monte Carlo collisions against a \textbf{static, piecewise-uniform background} of neutrals. The density is $n_n$ = \code{neutralDensity} for $z \le z_{\text{exit}}$ (up to the exit face of the last grid) and $n_{n,\text{down}}$ = \code{neutralDensityDownstream} for $z > z_{\text{exit}}$; a negative \code{neutralDensityDownstream} (default) means $n_{n,\text{down}} = n_n$, i.e.\ a single uniform density. The parameter comment motivates the two zones by neutrals escaping through the grids, with the gap density typically $\sim10\times$ the downstream value (NSTAR: $\sim9\times10^{18}$~m$^{-3}$ in the gap, $\sim7.5\times10^{17}$~m$^{-3}$ just downstream, citing Goebel \& Katz~\cite{goebel2008} and Wirz 2008). The cross-section is the fit of Miller et al.~\cite{miller2002}, with $E$ the lab-frame ion energy in eV:
+\begin{equation}
+\sigma_{\text{CEX}}(E) = \max\!\big(87.3 - 13.6\log_{10}\max(E, 1),\; 0\big)\times 10^{-20}~\text{m}^2 .
+\end{equation}
+For each live beam ion (species \code{Ion}) with $z_1 \le z \le L_z$:
+\begin{align}
+g &= \max(|\vec v|, 1~\text{m/s})\qquad(\text{neutrals at rest}),\\
+E_{\text{phys}} &= \tfrac12 M |\vec v|^2/e \cdot s,\\
+P &= 1 - \exp\!\big(-n(z)\,\sigma_{\text{CEX}}(E_{\text{phys}})\,g\,\Delta t\big),\qquad n(z) = \begin{cases} n_n & z \le z_{\text{exit}}\\ n_{n,\text{down}} & z > z_{\text{exit}}\end{cases}.
+\end{align}
+With probability $P$ the ion's velocity is replaced by a thermal neutral velocity, each component $\sim\mathcal N(0, k_BT_n/M)$, and its species becomes \code{CEX\_Ion}. Position and weight are unchanged. The fast neutral produced is not tracked. $s$ is the dimensional scaling factor; with $n_n \to s\,n_n$, $g \to g/\sqrt s$ and $\Delta t \to \Delta t/\sqrt s$, the product $n_n\sigma g\Delta t$ is scale-invariant (Section~\ref{sec:scaling}).
+
+Limits of the model as implemented:
+\begin{itemize}[nosep]
+  \item collisions occur only downstream of the first grid's upstream face ($z \ge z_1$);
+  \item CEX ions do not undergo further CEX;
+  \item no elastic ion--neutral, electron--neutral or ionisation collisions;
+  \item the neutral density is a step function in $z$ only (no radial profile, no expansion model in the plume, no neutral transport).
+\end{itemize}
+\note{\code{neutralDensityDownstream} is set from code (it is used by the NSTAR benchmark) and is not exposed in the GUI control panel. When it is set explicitly it is not scaled by the dimensional-scaling code, unlike \code{neutralDensity}; the default ($<0$) follows the scaled \code{neutralDensity}.}
+
+\impl{\code{core/CollisionHandler.cpp}: \code{cexCrossSection}, \code{processCEX}. Validated by test 9.}
+
+% =====================================================================
+\section{Surface Interactions}
+% =====================================================================
+
+\subsection{Incidence angle from the surface normal}\label{sec:normal}
+
+The sputter angular factor and the Vaughan yield need the incidence angle $\theta$ between the impact velocity and the local surface normal. The outward normal at solid node $\vec i$ is estimated from the vacuum nodes in a sphere of radius $R = 3$ cells:
+\begin{equation}
+\vec n \propto \sum_{\substack{\vec d \in \mathbb Z^3,\; 0 < |\vec d|^2 \le 9\\ \vec i + \vec d\ \text{vacuum}}} \frac{1}{|\vec d|}\,\big(d_x\Delta x,\ d_y\Delta y,\ d_z\Delta z\big),
+\end{equation}
+normalised to unit length. Neighbours outside $x$/$y$ are mirrored across the symmetry walls; neighbours outside $z$ are skipped. A node with no vacuum within the sphere (buried) has no normal; then sputtering uses normal incidence and SEE emits along $-z$. The incidence angle is
+\begin{equation}
+\cos\theta = \operatorname{clamp}\!\Big(-\frac{\vec v\cdot\vec n}{|\vec v|},\,0,\,1\Big).
+\end{equation}
+This resolves inclined surfaces (aperture barrels, chamfers, eroded grooves), not only the six axis directions. On a voxel staircase it is an average over about 3 cells: test 17 finds a mean error below $5^\circ$ and a worst error below $12^\circ$ on a 1~mm aperture barrel at 0.05~mm cells.
+
+
+\impl{\code{core/Grid3D.cpp}: \code{surfaceNormal}; used in \code{SputteringModel::accumulateDamage} and \code{CollisionHandler::processSecondaryEmission}, \code{emitElectrons}. Validated by test 17.}
+
+\subsection{Sputter yield at normal incidence}
+
+All yields are evaluated at the \textbf{physical} ion energy $E = E_{\text{sim}}\cdot s$ [eV]. The projectile is always xenon ($Z_1 = 54$, $M_1 = 131.293$). Target constants are listed in Table~\ref{tab:materials}. Three energy models are available (\code{sputterYield}).
+
+\subsubsection{Common quantities}
+
+Reduced energy with the Lindhard screening length (Yamamura--Tawara eq.~22~\cite{yt1996,nifs23}):
+\begin{equation}
+\varepsilon = \frac{0.03255}{Z_1 Z_2\sqrt{Z_1^{2/3} + Z_2^{2/3}}}\,\frac{M_2}{M_1 + M_2}\,E .
+\end{equation}
+
+\subsubsection{Eckstein formula with the Yim (2017) xenon fits (default)}
+
+The Eckstein form with Kr--C reduced nuclear stopping~\cite{ep2003}, with parameters $Q, \lambda, \mu, E_{\text{th}}$ fitted by Yim~\cite{yim2017} to xenon data:
+\begin{align}
+w(\varepsilon) &= \varepsilon + 0.1728\sqrt\varepsilon + 0.008\,\varepsilon^{0.1504},\\
+s_n^{\text{KrC}}(\varepsilon) &= \frac{0.5\ln(1 + 1.2288\,\varepsilon)}{w(\varepsilon)},\\
+Y_0(E) &= Q\,s_n^{\text{KrC}}(\varepsilon)\,\frac{(E/E_{\text{th}} - 1)^\mu}{\lambda/w(\varepsilon) + (E/E_{\text{th}} - 1)^\mu},\qquad Y_0 = 0 \text{ for } E \le E_{\text{th}} .
+\end{align}
+For Mo the fit gives $E_{\text{th}} = 14.2$~eV, consistent with Mo sputtering measured down to 15~eV~\cite{doerner2003}. The $Q$ here is the fit constant, not the Yamamura $Q$. These fits are valid for xenon only.
+
+\subsubsection{Yamamura--Tawara (1996)}
+
+The analytic normal-incidence formula of Yamamura and Tawara~\cite{yt1996,nifs23} (eq.~numbers of NIFS-DATA-23):
+\begin{align}
+\gamma &= \frac{4M_1M_2}{(M_1+M_2)^2},\qquad
+\frac{E_{\text{th}}}{U_s} = \begin{cases} 6.7/\gamma & M_1 \ge M_2\\ (1 + 5.7\,M_1/M_2)/\gamma & M_1 < M_2\end{cases} && \text{(18--19)}\\
+s_n^{\text{TF}}(\varepsilon) &= \frac{3.441\sqrt\varepsilon\,\ln(\varepsilon + 2.718)}{1 + 6.355\sqrt\varepsilon + \varepsilon(6.882\sqrt\varepsilon - 1.708)} && \text{(4)}\\
+S_n(E) &= 84.78\,\frac{Z_1Z_2}{\sqrt{Z_1^{2/3}+Z_2^{2/3}}}\,\frac{M_1}{M_1+M_2}\,s_n^{\text{TF}}(\varepsilon) && \text{(21)}\\
+k_e &= 0.079\,\frac{(M_1+M_2)^{3/2}}{M_1^{3/2}M_2^{1/2}}\,\frac{Z_1^{2/3}Z_2^{1/2}}{(Z_1^{2/3}+Z_2^{2/3})^{3/4}} && \text{(20)}\\
+\Gamma &= \frac{W}{1 + (M_1/7)^3},\qquad q = M_2/M_1 && \text{(16--17)}\\
+\alpha^* &= \begin{cases} 0.249\,q^{0.56} + 0.0035\,q^{1.5} & M_1 \le M_2\\ 0.0875\,q^{-0.15} + 0.165\,q & M_1 > M_2\end{cases} && \text{(17)}\\
+Y_0(E) &= 0.042\,\frac{Q\,\alpha^*}{U_s}\,\frac{S_n(E)}{1 + \Gamma k_e\varepsilon^{0.3}}\Big[1 - \sqrt{E_{\text{th}}/E}\Big]^{s},\qquad Y_0 = 0 \text{ for } E \le E_{\text{th}} . && \text{(15)}
+\end{align}
+The branch assignment and coefficient 0.0875 of $\alpha^*$ follow the journal version as quoted by Nakles~\cite{nakles}; the NIFS-DATA-23 scan prints the branch labels swapped and 0.088 (a typo, see research notes). The Thomas--Fermi $s_n$ (not Kr--C) is the one used by Yamamura--Tawara. Resulting thresholds: Xe$\to$Mo 46.8~eV, Xe$\to$Ti 41.5~eV, Xe$\to$C 160.8~eV (160.84~eV quoted in~\cite{jsass2015}).
+
+\textbf{Caveats.} The Yamamura--Tawara threshold for Xe$\to$Mo (46.8~eV) is far above the measured onset ($\approx 15$~eV~\cite{doerner2003}), so it underestimates yields below about $2E_{\text{th}}$; the Xe$\to$C threshold is far above measured graphite data (non-zero yields down to 50~eV~\cite{doerner2003}). For Mo, NIFS-DATA-23 Table~1 gives $W = 2.39$ ($0.35\,U_s$), while every Mo figure caption reads $W = 0.45\,U_s = 3.07$; which value was used for the published curves is \unv. For xenon the choice does not matter in practice: $\Gamma \approx 3.6\times10^{-4}$, and the research notes find the same Xe$\to$Mo yield to four digits with either value.
+
+\subsubsection{Legacy fit}
+
+The original Xe--Mo fit of the code:
+\begin{equation}
+Y_0(E) = \min\!\big(1.05\times10^{-4}\,\max(E - 30, 0)^{1.5},\; 1\big).
+\end{equation}
+No source is given in the code; it is kept for comparison with earlier runs. It ignores the grid material.
+
+\impl{\code{core/SputteringModel.cpp}: \code{yieldEcksteinXe}, \code{yieldYamamuraTawara}, \code{thresholdYamamuraTawara}, \code{yieldLegacy}, \code{sputterYield}. Validated by tests 10 and 18.}
+
+\subsection{Angular dependence}
+
+The yield at incidence angle $\theta$ is $Y(E,\theta) = Y_0(E)\,f(\theta)$ with one of (\code{sputterAngular}):
+
+\textbf{Wei form with Yim (2017) xenon fits} (default)~\cite{yim2017}, eq.~10 and Table~7:
+\begin{equation}
+f_{\text{Wei}}(\theta) = \frac{1}{\sqrt{u}}\exp\!\Big(\tfrac12 (a/\alpha)^2\Big[1 - \frac1u\Big]\Big),\qquad u = 1 + (\beta/\alpha)^2\tan^2\theta,
+\end{equation}
+and $f = 0$ for $\theta \ge \pi/2$. The fitted parameters are energy-independent and fitted to low-energy xenon data. They give a peak $f_{\max}$ of 1.9 at $56^\circ$ (Mo), 4.6 at $62^\circ$ (Ti), 3.1 at $66^\circ$ (C).
+
+\textbf{Yamamura form with the Xe--Mo 30 keV fit}~\cite{ippjam26}, as quoted by Nakles~\cite{nakles}:
+\begin{equation}
+f_{\text{Yam}}(\theta) = (\cos\theta)^{-f}\exp\!\big[f\cos\theta_{\text{opt}}\,(1 - 1/\cos\theta)\big],\qquad f = 2.58,\; \theta_{\text{opt}} = 76.7^\circ,
+\end{equation}
+and $f = 0$ for $\cos\theta \le 10^{-6}$. These constants are fixed (no energy dependence) and are applied to every grid material. They come from 30~keV data and ``may not correlate well for low-energy data''~\cite{nakles}. The energy-dependent Yamamura $f(E)$ and $\theta_{\text{opt}}(E)$ are not implemented; their $f_s$ parameter and the units of $\psi$ are \unv{} in the research notes.
+
+\textbf{None}: $f = 1$.
+
+\impl{\code{core/SputteringModel.cpp}: \code{angularWei}, \code{angularYamamura}, \code{sputterYield}. Validated by test 18.}
+
+\subsection{Grid materials}\label{sec:materials}
+
+\begin{table}[ht]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\caption{Grid material table (\code{core/Materials.cpp}). Number density $n_a = \rho N_A/(M_2\cdot10^{-3})$ is computed.}\label{tab:materials}
+\begin{tabular}{llccc}
+\toprule
+Quantity & Source & Mo & Graphite & Ti \\
+\midrule
+$Z_2$, $M_2$ [amu] & & 42, 95.95 & 6, 12.011 & 22, 47.867 \\
+$\rho$ [kg/m$^3$] & room temp.\ & 10280 & 1800 & 4506 \\
+$n_a$ [m$^{-3}$] & computed & $6.45\times10^{28}$ & $9.02\times10^{28}$ & $5.67\times10^{28}$ \\
+$c_p$ [J/(kg\,K)] & room temp.\ & 250 & 710 & 523 \\
+$k$ [W/(m\,K)] & room temp.\ & 138 & 100 & 21.9 \\
+\midrule
+$U_s$ [eV] & \cite{nifs23} Tab.~1 & 6.82 & 7.37 & 4.85 \\
+$Q$ (YT) & \cite{nifs23} Tab.~1 & 0.85 & 1.70 & 0.54 \\
+$W$ (YT) & \cite{nifs23} Tab.~1 & 2.39\,\unv & 1.84 & 2.57 \\
+$s$ (YT) & \cite{nifs23} Tab.~1 & 2.8 & 2.5 & 2.5 \\
+\midrule
+$Q$ (Eckstein, Xe) & \cite{yim2017} & 18.4 & 4.0 & 6.0 \\
+$\lambda$ & \cite{yim2017} & 1.7 & 0.8 & 56.0 \\
+$\mu$ & \cite{yim2017} & 2.2 & 1.8 & 3.0 \\
+$E_{\text{th}}$ [eV] & \cite{yim2017} & 14.2 & 21.0 & 7.0 \\
+\midrule
+$\beta/\alpha$ (Wei, Xe) & \cite{yim2017} Tab.~7 & 1.07 & 0.88 & 1.18 \\
+$a/\alpha$ (Wei, Xe) & \cite{yim2017} Tab.~7 & 1.90 & 2.20 & 2.41 \\
+\midrule
+work function $\phi$ [eV] & \cite{linjoy2005} & 4.6 & 5.0 & 4.33 \\
+$\gamma_P$ Xe$^+$ / Kr$^+$ / Ar$^+$ (measured) & \cite{hagstrum1956} & 0.022 / 0.069 / 0.122 & none & none \\
+Vaughan $\delta_{\max,0}$ & \cite{linjoy2005} Tab.~1 & 1.14 & 1.06 & 1.21 \\
+Vaughan $E_{\max,0}$ [eV] & \cite{linjoy2005} Tab.~1 & 500 & 400 & 250 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Notes on the table:
+\begin{itemize}[nosep]
+  \item Graphite density and conductivity are for fine-grain isotropic graphite and vary by grade.
+  \item The Mo Eckstein parameters are the maximum-likelihood values of Yim's Table~4 ($Q = 18.4$, $\lambda = 1.7$, $\mu = 2.2$, $E_{\text{th}} = 14.2$); Table~5 rounds them to 19/1.8/2.2/14. The C and Ti parameters are from Table~5.
+  \item The graphite work function ``$\sim$5~eV'' is not graphite-specific in the sources (``C''); a graphite value of 4.6--4.7~eV often quoted is \unv.
+  \item The measured potential-emission yields for Mo are Hagstrum's values for 10~eV ions on atomically clean Mo~\cite{hagstrum1956}. No measured low-energy Xe$^+$/Kr$^+$/Ar$^+$ yields were found for C and Ti, so the Baragiola formula is used for them.
+  \item The Vaughan $\delta_{\max}$/$E_{\max}$ values are universal-curve fits; measured data sets differ widely (Mo: $\delta_{\max}$ from 0.9 to 1.6; Ti: 0.57 to 1.94). CRC values sometimes quoted for Mo (1.25/375~eV) and Ti (0.9/280~eV) are \unv.
+  \item The emissivity is not part of the material table: it is the single parameter \code{emissivity} (default 0.2, ``Mo $\sim$0.1--0.3'').
+\end{itemize}
+Projectiles (\code{kProjectiles}, NIST first ionisation energies): Xe ($Z = 54$, $M = 131.293$, $E_i = 12.1298$~eV), Kr ($36$, $83.798$, $13.9996$~eV), Ar ($18$, $39.948$, $15.7596$~eV). Only xenon is used by the simulation; Kr and Ar appear in the tables and tests.
+
+\subsection{Damage accumulation and cell removal}
+
+Every ion hit (beam or CEX) at solid node $c$ adds the sputtered fraction of the cell's atoms:
+\begin{equation}
+D_c \mathrel{+}= \frac{Y(E_{\text{sim}}\,s,\ \theta)\; W\; A_f}{n_a\,\Delta x\,\Delta y\,\Delta z} ,
+\end{equation}
+where $W$ is the macro weight and $A_f$ = \code{accelFactor}. $D_c$ is dimensionless: the number of sputtered atoms divided by the atoms in the cell. Because $W \propto \Delta t$, the erosion rate per unit simulated time does not depend on $\Delta t$; $A_f$ compresses $A_f$ steps of real erosion into one step. When $D_c \ge D_{\text{fail}}$ (\code{cellFailThreshold}, default 1 = the whole voxel sputtered away) and $c$ is still solid, the cell is removed: it becomes vacuum, its damage is reset, it is removed from all electrode masks, and after the sweep the interior mask is rebuilt and the field re-solved.
+
+Not modelled: sputtering by electrons, tracking or redeposition of sputtered atoms, partial-cell recession (a cell is all solid until removed), and any dependence of the yield on surface temperature or contamination.
+
+\impl{\code{core/SputteringModel.cpp}: \code{accumulateDamage}; re-solve in \code{core/Simulator3D.cpp}: \code{step}. Validated by test 10.}
+
+\subsection{Erosion map}
+
+For the erosion display the code builds a 2D map of groove depth on the downstream face of the \emph{accelerator grid}, defined as the grid with the most negative voltage. For every transverse column $(i,j)$ it finds the downstream-most node of the \emph{original} accel mask, then walks upstream while the nodes are original accel material that has been removed. The depth is (number of removed nodes)$\times\Delta z$, in $\mu\mathrm{m}$. Columns without accel material are flagged so they can be told apart from uneroded material.
+
+\impl{\code{core/Simulator3D.cpp}: \code{getAccelGridIndex}, \code{getErosionMap}.}
+
+\subsection{Secondary electron emission}
+
+SEE is processed after the thermal step, from the ion and electron hit lists of the step. The number of emitted macro-electrons for a yield $\gamma$ is $\lfloor\gamma\rfloor$ plus one with probability $\gamma - \lfloor\gamma\rfloor$. Each emitted electron has weight $W$. Two models are available (\code{seeModel}).
+
+\subsubsection{Analytic model (default)}
+
+\textbf{Ion-induced, potential emission.} If a measured yield exists for the material and ion (Table~\ref{tab:materials}), it is used. Otherwise the Baragiola fit~\cite{baragiola1979} is used, as given by Anders et al.~\cite{anders2014} and Assink~\cite{assink2026}:
+\begin{equation}
+\gamma_P = \max\!\big(0,\; 0.032\,(0.78\,E_i - 2\phi)\big),
+\end{equation}
+with $E_i$ the ionisation energy and $\phi$ the work function in eV. For Xe$^+$ the formula sits at its cut-off and is very sensitive to $\phi$: on Mo ($\phi = 4.6$) it gives 0.0084, 2.6 times below Hagstrum's 0.022; on graphite ($\phi = 5$) it gives exactly 0, since $0.78\times12.13 = 9.46 < 10$. Hagstrum's values are for 10~eV ions on clean Mo and are used at all energies; real grids are oxide- and adsorbate-covered.
+
+\textbf{Ion-induced, kinetic emission} (optional, \code{seeKinetic}, off by default):
+\begin{equation}
+\gamma_K = a\,(v - v_{\text{th}})\ \text{ for } v > v_{\text{th}},\qquad a = 0.5\times10^{-5}~\text{s/m},\quad v_{\text{th}} = 3\times10^4~\text{m/s},
+\end{equation}
+where $v = \sqrt{2E_{\text{sim}}s\,e/M}$ is the physical ion speed. $v_{\text{th}}$ corresponds to 612~eV for xenon, so CEX ions striking the accel grid (a few hundred eV) do not contribute. The constants are an estimate from Sn$^+$/Xe$^+$ data on Sn, Cu and stainless steel (slopes $0.41$--$0.70\times10^{-5}$~s/m) in Assink~\cite{assink2026}; there is no Xe--Mo measurement, so they are \unv{} for Mo. The total ion-induced yield is $\gamma = \gamma_P + \gamma_K$.
+
+\textbf{Electron-induced (Vaughan~\cite{vaughan1989,vaughan1993})} (\code{seeFromElectrons}, on by default):
+\begin{align}
+\delta_{\max}(\theta) &= \delta_{\max,0}\Big(1 + \frac{\theta^2}{2\pi}\Big),\qquad
+E_{\max}(\theta) = E_{\max,0}\Big(1 + \frac{\theta^2}{\pi}\Big),\\
+w &= \frac{E - E_0}{E_{\max}(\theta) - E_0},\qquad
+k = \begin{cases} 0.62 & w < 1\\ 0.25 & w \ge 1\end{cases},\\
+\delta(E,\theta) &= \delta_{\max}(\theta)\,\big(w\,e^{1-w}\big)^k,\qquad \delta = 0 \text{ for } E \le E_0 = 12.5~\text{eV},
+\end{align}
+with $k_s = 1$ (smooth surface), $E = E_{\text{sim}}\cdot s$ the physical electron energy and $\theta$ from the surface normal (Section~\ref{sec:normal}). The angular scaling ($2\pi$ for $\delta_{\max}$, $\pi$ for $E_{\max}$) follows the Vaughan-1989 attribution in~\cite{swanson2017}. The fixed exponents 0.62/0.25 are the older set (cited to Vaughan 1988~\cite{mostajeran2010}); $E_0 = 12.5$~eV is the default of modern codes, which pair it with $k = 0.56$ and a $1.125/w^{0.35}$ tail for $w > 3.6$~\cite{opal2012}. Which Vaughan paper (1988, 1989, 1993) introduced which constant is \unv. The code has no $w > 3.6$ tail and returns 0 below $E_0$ (eemilib uses $\delta_0 = 0.5$ there).
+
+\subsubsection{Constant model}
+
+Every ion hit emits with the fixed yield $\gamma$ = \code{seeYield} (default 0.02); there is no electron-induced emission and no kinetic emission.
+
+\subsubsection{Emission position, energy and direction}
+
+The electron starts one cell out along the outward normal, at $\vec x_{\text{node}} + (n_x\Delta x, n_y\Delta y, n_z\Delta z)$, in vacuum. With the local basis $(\vec t_1, \vec t_2, \vec n)$:
+
+\textbf{Analytic model.} The energy is sampled from the Chung--Everhart distribution~\cite{chung1974} $f(E) \propto E/(E + \phi)^4$ (mode $\phi/3$, median $\phi$, mean $2\phi$), truncated at $E_{\text{cut}} = 50$~eV (the conventional true-secondary cut-off~\cite{furman2002}). The CDF is
+\begin{equation}
+F(E) = 1 - 3\varsigma^2 + 2\varsigma^3,\qquad \varsigma = \frac{\phi}{E + \phi}\in(0, 1],
+\end{equation}
+and the code inverts it exactly. With $U \in (0,1]$ uniform,
+\begin{align}
+\varsigma_{\max} &= \frac{\phi}{E_{\text{cut}} + \phi},\qquad F_{\max} = 1 - 3\varsigma_{\max}^2 + 2\varsigma_{\max}^3,\qquad u = 1 - U F_{\max},\\
+\varsigma &= \frac12 - \sin\!\Big(\frac{\arcsin(1 - 2u)}{3}\Big),\qquad E = \phi\Big(\frac1\varsigma - 1\Big) .
+\end{align}
+($u = 1 \Rightarrow E = 0$; $u \to 0 \Rightarrow E \to \infty$.) The energy is converted to simulation units, $E_{\text{sim}} = E/s$, and $v = \sqrt{2E_{\text{sim}}e/m_e^*}$. The direction follows the cosine (Lambert) law: $\cos\theta = \sqrt{U_1}$, $\varphi = 2\pi U_2$, $\vec v = v(\cos\theta\,\vec n + \sin\theta\cos\varphi\,\vec t_1 + \sin\theta\sin\varphi\,\vec t_2)$.
+
+\textbf{Constant model.} A flux-weighted half-Maxwellian at $T = 2/s$~eV: normal component $\sigma\sqrt{-2\ln U}$ (Rayleigh), tangential components $\mathcal N(0,\sigma^2)$, $\sigma = \sqrt{eT/m_e^*}$.
+
+\note{The emitted energy is capped at 50~eV but not at the primary energy, so a low-energy primary can in principle produce a secondary more energetic than itself.}
+
+\impl{\code{core/SecondaryEmission.cpp}: \code{ionPotentialBaragiola}, \code{ionPotential}, \code{ionKinetic}, \code{vaughan}, \code{chungEverhartEnergy}; \code{core/CollisionHandler.cpp}: \code{processSecondaryEmission}, \code{emitElectrons}, \code{sampleCount}. Validated by test 19.}
+
+% =====================================================================
+\section{Thermal Model}
+% =====================================================================
+
+\subsection{Equations}
+
+The material cells are the solid nodes with $k > 0$ (the $z = 0$ plasma plane is excluded). Each cell is a control volume $\Delta x\Delta y\Delta z$ with heat capacity and face conductances
+\begin{equation}
+C = \rho\,c_p\,\Delta x\Delta y\Delta z,\qquad G_x = k\,\frac{\Delta y\Delta z}{\Delta x},\; G_y = k\,\frac{\Delta x\Delta z}{\Delta y},\; G_z = k\,\frac{\Delta x\Delta y}{\Delta z},
+\end{equation}
+with $\rho, c_p, k$ from the material table (constant, no temperature dependence). For each of the six faces of a cell:
+\begin{itemize}[nosep]
+  \item neighbour is a material cell: conduction through $G$;
+  \item neighbour is inside the domain but not material (vacuum, or the plasma plane): the face area is added to the radiating area $A_{\text{exp}}$;
+  \item face on the domain boundary: adiabatic (the $x$/$y$ faces are symmetry planes; the $z$ faces are treated the same way).
+\end{itemize}
+Each step advances the temperature over the physical interval $\Delta t_{\text{th}} = \Delta t\cdot A_f$ with backward Euler:
+\begin{equation}\label{eq:thermal}
+C\,\frac{T_c^{n+1} - T_c^n}{\Delta t_{\text{th}}} = \sum_{j\in\text{nb}(c)} G_{cj}\,(T_j^{n+1} - T_c^{n+1}) - \epsilon\,\sigma_{SB}\,A_{\text{exp},c}\,\big((T_c^{n+1})^4 - T_{\text{amb}}^4\big) + \frac{Q_c}{\Delta t_{\text{th}}},
+\end{equation}
+with $T_{\text{amb}} = 300$~K and $\epsilon$ = \code{emissivity}. The heat input $Q_c$ is the kinetic energy of the ions that hit the cell during the step, scaled like the erosion:
+\begin{equation}
+Q_c = \sum_{\text{ion hits at } c} E_{\text{hit}}[\text{eV}]\; e\; W\; A_f .
+\end{equation}
+Only ion hits deposit heat. Electron impacts, SEE cooling, ion neutralisation/recombination energy and the energy carried away by sputtered atoms are not included.
+
+\subsection{Numerical method}
+
+The $T^4$ term is linearised about the current iterate $T^*$, $T^4 \approx 4T^{*3}T - 3T^{*4}$. Each Newton iteration solves the SPD system
+\begin{equation}
+\begin{split}
+\Big(C + \Delta t_{\text{th}}\sum_j G_{cj} + 4R_cT_c^{*3}\Big)T_c - \Delta t_{\text{th}}\sum_j G_{cj}T_j &= C\,T_c^n + R_c\big(3T_c^{*4} + T_{\text{amb}}^4\big) + Q_c,\\
+R_c &= \Delta t_{\text{th}}\,\epsilon\,\sigma_{SB}\,A_{\text{exp},c},
+\end{split}
+\end{equation}
+over the material cells only (a compact system rebuilt every call, because cells can erode), by Jacobi-preconditioned CG (relative tolerance $10^{-12}$, at most 2000 iterations). Temperatures are floored at 1~K. Up to 8 Newton iterations are done; the loop stops when the largest change is below $10^{-4}$~K. Backward Euler makes the step stable for any $A_f$. After the solve all non-material nodes are reset to 300~K, and each grid's temperature is reported as the mean over its current mask.
+
+\impl{\code{core/ThermalSolver3D.cpp}: \code{advance}, \code{updateGridTemps}. Validated by test 11.}
+
+% =====================================================================
+\section{Dimensional Scaling}\label{sec:scaling}
+% =====================================================================
+
+To resolve the Debye length on a feasible grid, the GUI offers self-similar scaling by $s = 1$, 10 or 100. The scaled quantities are set in \code{ControlPanel::getParams}; the physics models then use $s$ (\code{dimScaleFactor}) to evaluate material data at physical energies.
+
+\begin{center}
+\small
+\begin{tabular}{p{6.5cm}l}
+\toprule
+Quantity & Scaled as \\
+\midrule
+Domain size, cell size, \code{firstGridZ}, grid thickness, gap, aperture radius & $L \to L/s$ \\
+Chamfer angle & unchanged \\
+Grid voltages, plasma offset, RF amplitude, \code{downstreamV} & $V \to V/s$ \\
+$T_e$, $T_i$, $T_n$, neutraliser $T_e$ & $T \to T/s$ \\
+Neutraliser position and radius & $L \to L/s$ \\
+Plasma density $n_0$, neutral density $n_n$ & $n \to s\,n$ \\
+Time step & $\Delta t \to \Delta t/\sqrt{s}$ \\
+RF frequency & $f \to f\sqrt{s}$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Under these rules $\vec E = -\nabla V$ is unchanged, the Debye length $\lambda_D \propto \sqrt{T_e/n}$ scales as $1/s$ like the geometry, speeds scale as $1/\sqrt s$ and transit times $L/v$ as $1/\sqrt s$, so the number of steps per transit is unchanged; the neutral density scaling keeps the CEX mean free path relative to the geometry fixed.
+
+\textbf{Material models at physical energy.} Energies in the simulation are $E_{\text{sim}} = E/s$. The code multiplies by $s$ before evaluating:
+\begin{itemize}[nosep]
+  \item the CEX cross-section, $\sigma(E_{\text{sim}}s)$;
+  \item the sputter yield, $Y(E_{\text{sim}}s, \theta)$;
+  \item the kinetic SEE speed, $v(E_{\text{sim}}s)$, and the Vaughan yield, $\delta(E_{\text{sim}}s, \theta)$;
+\end{itemize}
+and divides emitted secondary-electron energies (Chung--Everhart, or the 2~eV of the Constant model) by $s$.
+
+\textbf{Not scaled.} \code{neutralDensityDownstream}, \code{plumeTe\_eV}, \code{plumeV\_V}, a manually set \code{plumeDensity}, \code{B\_external}, \code{seeYield}, \code{emissivity}, \code{accelFactor}, \code{cellFailThreshold}. The macro weight is recomputed from the scaled parameters. CAD import is refused when $s \ne 1$.
+
+\textbf{Consequences for erosion and heating} (derived here from the scaling rules as implemented, not stated in the code). The injected current scales as $I \propto n\,u_B\,A \propto s\cdot s^{-1/2}\cdot s^{-2} = s^{-3/2}$, so $W \propto I\Delta t \propto s^{-2}$, while the atoms per cell scale as $s^{-3}$. With the same number of macro-hits per step and the yield evaluated at the physical energy, the damage per step in a scaled run is therefore $s$ times that of the unscaled run. The thermal model uses the simulated hit energy $E_{\text{sim}}$ (not $E_{\text{sim}}s$); heating per step relative to $C$ is unchanged, but conduction ($\Delta t_{\text{th}}G/C \propto s^{3/2}$) and radiation ($\Delta t_{\text{th}}A_{\text{exp}}/C \propto s^{1/2}$) are not, so the thermal solution is not scale-invariant. Erosion and thermal results from scaled runs should be interpreted with this in mind.
+
+\impl{\code{gui/ControlPanel.cpp}: \code{ControlPanel::getParams}; uses of \code{dimScaleFactor} in \code{CollisionHandler.cpp} and \code{SputteringModel.cpp}.}
+
+% =====================================================================
+\section{Neutraliser and RF Co-Extraction}
+% =====================================================================
+
+\subsection{Neutraliser electrons}
+
+If \code{neutRate}${}>0$, every step injects \code{neutRate} macro-electrons (weight $W$), uniformly over a disc of radius \code{neutR\_mm} centred on the axis at $z$ = \code{neutX\_mm}, with an isotropic Maxwellian velocity, each component $\mathcal N(0, eT_{\text{neut}}/m_e^*)$, $T_{\text{neut}}$ = \code{neutElectronTemp}. The number per step is fixed, not derived from a current. These kinetic electrons enter the charge deposition with $-e$ and are pushed with the artificial mass $m_e^*$. The plume Boltzmann fluid (Section~\ref{sec:plume}) is the usual way to neutralise the beam; the kinetic neutraliser is an alternative.
+
+\impl{\code{core/ParticleManager.cpp}: \code{injectNeutralizerElectrons}.}
+
+\subsection{RF co-extraction}
+
+With \code{rfEnable}, the Dirichlet value of every node of electrode $k$ = \code{rfGridIndex} (current mask, so eroded cells are excluded) is set at the start of each step to
+\begin{equation}
+V_{\text{fixed}} = V_k + V_{\text{RF}}\sin(2\pi f\,t),\qquad t = n\,\Delta t ,
+\end{equation}
+and the field is re-solved (3 Newton, 1000 CG iterations). Source electrons are then injected over the aperture disc of radius $r_1 - \Delta x$ at $z = 2\Delta z$ with the one-sided random thermal flux
+\begin{equation}
+I_e = e\,\tfrac14\,n_0\,\bar v_e\,A,\qquad \bar v_e = \sqrt{\frac{8eT_e}{\pi m_e^*}},
+\end{equation}
+stochastically rounded as for the ions. Their transverse velocity components are $\mathcal N(0,\sigma_e^2)$ and the normal component is the flux-weighted (Rayleigh) $\sigma_e\sqrt{-2\ln U}$, $\sigma_e = \sqrt{eT_e/m_e^*}$. Without RF no source electrons are injected; the upstream electrons are then the Boltzmann fluid only.
+
+\impl{\code{core/Simulator3D.cpp}: \code{step} (RF block); \code{core/ParticleManager.cpp}: \code{injectSourceElectrons}. Velocity distribution validated by test 8.}
+
+% =====================================================================
+\section{Diagnostics}
+% =====================================================================
+
+\begin{itemize}[nosep]
+  \item \textbf{Beam divergence}: the 95th percentile of $\arctan(v_\perp/v_z)$ over live beam ions (CEX excluded, unweighted count) with $z > z_1 + \sum_g (t_g + \ell_g)$. The sum includes the gap after the last grid, so the sampling region starts one gap length downstream of the last grid's exit face.
+  \item \textbf{Saddle-point potential}: $V$ at the axis node $(\lfloor n_x/2\rfloor, \lfloor n_y/2\rfloor)$ at the mid-plane of the second grid.
+  \item \textbf{Mean ion energy}: mean of $\tfrac12 M v^2/e$ over all live ions.
+  \item \textbf{Electrode ion current}: $I_k = \sum e W/\Delta t$ over the ion hits of the step whose node belongs to the original mask of electrode $k$ (impingement).
+  \item \textbf{Field-solve statistics}: Newton and CG iteration counts, final relative residual, last $\max|\Delta V|$, convergence flag.
+  \item \textbf{Erosion map} and grid temperatures (above).
+\end{itemize}
+
+\impl{\code{core/Simulator3D.cpp}: \code{getBeamDivergence}, \code{getSaddlePointPotential}, \code{getMeanIonEnergy}, \code{getElectrodeIonCurrent}, \code{getErosionMap}.}
+
+% =====================================================================
+\section{Validation}
+% =====================================================================
+
+\subsection{Unit tests}
+
+The physics core builds as a library without Qt or VTK. The test program \code{bemcs\_tests} (\code{Cpp3D/tests/test\_physics.cpp}) runs the checks in Table~\ref{tab:tests} and is registered with CTest:
+\begin{lstlisting}
+cmake -S Cpp3D -B build-tests -DBUILD_GUI=OFF
+cmake --build build-tests -j
+ctest --test-dir build-tests --output-on-failure
+\end{lstlisting}
+
+{\small
+\begin{longtable}{p{0.35cm}p{3.3cm}p{5.3cm}p{4.9cm}}
+\caption{Physics validation tests in \code{test\_physics.cpp}.}\label{tab:tests}\\
+\toprule
+\# & Test & What is checked & Reference / tolerance \\
+\midrule
+\endfirsthead
+\toprule
+\# & Test & What is checked & Reference / tolerance \\
+\midrule
+\endhead
+1 & Laplace between parallel plates & 100~V plate at $z=0$, 0~V at $z=L_z$, symmetry side walls: $V$ linear in $z$ on every node, $E_x = E_y = 0$, $E_z$ uniform & analytic; $|V - V_{\text{ex}}| \le 10^{-8}$~V, $|E_{x,y}| \le 10^{-3}$~V/m, rel.\ $E_z$ error $\le 10^{-9}$; CG converged \\
+2 & Poisson with uniform charge & $\rho = 10^{-4}$~C/m$^3$ between grounded plates & $V = \rho z(L - z)/(2\varepsilon_0)$ (exact for the 7-point stencil); rel.\ error $\le 10^{-8}$ \\
+3 & CIC deposition conserves charge & 5 charges, incl.\ on faces, edges and corners & total $= 5Q$ to $10^{-12}$ after face correction \\
+4 & Boris gyration in uniform B & Xe$^+$, $B = 0.5$~T, one cyclotron period in 2000 steps ($\Delta t$ chosen to cancel the Boris phase error) & $|v|/v_0 = 1$ to $10^{-12}$; return to start within $10^{-6}r_L$ \\
+5 & Boris acceleration in uniform E & $E_z = 10^5$~V/m, 100 steps & $v_z = qEt/m$ to $10^{-12}$ \\
+6 & ParticleArray growth & 250\,000 particles added past a 100\,000 reservation & all intact \\
+7 & Side-wall reflection and no tunnelling & particle crossing $x = 0$; particle jumping 1~mm through a one-node sheet in one step & reflected $x = 0.02$~mm, $v_x$ flipped; sheet hit recorded at the sheet node \\
+8 & Maxwellian velocity spread & RF source electrons, $T_e = 3$~eV, $2\times10^5$ samples & $\sigma_x = \sqrt{kT/m}$ and flux-weighted $\langle v_z\rangle = \sigma\sqrt{\pi/2}$, both to 1\% \\
+9 & Xe CEX cross-section & $\sigma(1~\text{keV})$, $\sigma(100~\text{eV})$ & Miller et al.~\cite{miller2002} formula to $10^{-9}$ \\
+10 & Sputter damage in physical units & one 500~eV hit, $W = 10^6$, $A_f = 10^3$ & $D = Y W A_f/(n_a\Delta V)$ to $10^{-12}$ \\
+11 & Thermal radiative equilibrium & $3\times3\times3$ cube heated at 2~mW, 3000 steps of 0.1~s & radiated $=$ deposited power within 1\% \\
+12 & Poisson--Boltzmann on two-grid optics & built-in screen (+1000~V)/accel ($-200$~V); 20 PIC steps & Newton/CG converged; electrodes at $V_{\text{fixed}}$ to $10^{-9}$~V; ions injected \\
+13 & Domain from masks & built-in masks fed through \code{buildDomainFromMasks} & identical masks, voltages; $|\Delta V| \le 10^{-9}$~V \\
+14 & Voxeliser & grid-aligned box (faces on nodes); UV sphere $R = 1$~mm at 0.05~mm & every off-surface node of the box correct; sphere volume within 2\% \\
+15 & Floating plume & isolated beamlet, Neumann downstream, 400 steps & plume potential stays within $[-220, 820]$~V; plume density $>0$ \\
+16 & CAD import & two slabs given out of order, a body without voltage, emitter downstream; emitter patch; bad inputs & mirrored in $z$; screen first; thickness/gap/$L_z$ exact; masks in their $z$ bands; injection box from emitter; all new ions inside the patch; overlapping electrodes, emitter outside, no voltages rejected \\
+17 & Surface normal & flat plate with a 1~mm hole, 0.05~mm cells & flat face: $n_z = 1$ to $10^{-12}$; barrel: mean error $< 5^\circ$, worst $< 12^\circ$ \\
+18 & Sputter yields & YT thresholds; YT values; Eckstein vs data; Wei peaks; selector & $E_{\text{th}}$(Xe$\to$C) $= 160.84$~eV~\cite{jsass2015}, $E_{\text{th}}$(Xe$\to$Mo) $= 46.8$~eV ($\pm 0.1$); YT Xe$\to$Mo at 100/500/1000/1500~eV $= 0.0333/0.627/1.181/1.598$ and Ar$\to$Ti 1~keV $= 0.734$ (0.5\%, own evaluation of the formula); Eckstein Xe$\to$Mo within 35\% of Doerner~\cite{doerner2003} at 15--100~eV and within a factor 3 of Doerner/Zoerb~\cite{doerner2003,zoerb2005} at 150--1500~eV; Wei peak height/angle of Yim Table~7 ($\pm0.06$, $\pm1^\circ$) \\
+19 & SEE models & Baragiola; measured yields; kinetic threshold; Vaughan shape; Chung--Everhart sampler & Baragiola Ar$^+$/Mo 0.0989, Xe$^+$/Mo 0.0084, Xe$^+$/C 0; Hagstrum 0.022, 0.122~\cite{hagstrum1956}; no kinetic SEE at 300~eV; Vaughan peak $= \delta_{\max}$ at $E_{\max}$, 0 below $E_0$, rises/falls, larger at oblique incidence; CE median $= \phi$ (2\%), mode $\approx\phi/3$, cap 50~eV \\
+\bottomrule
+\end{longtable}
+}
+
+\note{The test table in \code{Cpp3D/README.md} lists tests 1--16; tests 17--19 (surface normal, sputter yields, SEE) are not yet in it.}
+
+\subsection{Benchmark: beamlet divergence vs perveance (Aston 1977)}
+
+\code{Cpp3D/benchmarks/perveance\_sweep.cpp} compares the 95\% divergence half-angle of a two-grid xenon optics with the tabulated data of Aston~\cite{aston1977,aston1978} (screen hole 2.06~mm, accel hole 1.32~mm, gap 1.018~mm, $V_T = 1100$~V, $R = 0.7$). The setup uses one aperture in a square symmetry cell of the hole pitch, full cross-section injection, $T_e = 5$~eV, $T_i = 0.1$~eV, automatic plume electrons, no CEX, and sweeps $n_0$ from $4\times10^{16}$ to $4.6\times10^{17}$~m$^{-3}$. Results (\code{Cpp3D/benchmarks/README.md}):
+\begin{itemize}[nosep]
+  \item at NPPH $\le 1.2$ the divergence is within the $\pm1^\circ$ measurement accuracy (19.7$^\circ$ vs 19.9$^\circ$, 17.8$^\circ$ vs 17.0$^\circ$);
+  \item the minimum divergence falls at NPPH $\approx 2.1$--2.5 (measured 2.52);
+  \item the extracted current peaks at NPPH $\approx 3.16$, beyond which the accel grid collects ions directly (perveance limit);
+  \item between NPPH 1.6 and 3.0 the simulation is 1--4$^\circ$ below the far-field measurement. Near-field sampling of a single periodic aperture, unknown discharge temperatures and the far-field 19-hole measurement are the known contributors; a single-aperture hybrid-PIC study found the same pattern~\cite{perales2019}.
+\end{itemize}
+
+\subsection{CAD benchmark: ORIS ion source}
+
+\code{Cpp3D/examples/cad\_beam\_extraction.cpp} imports an 8-aperture section of the ORIS STEP assembly (3.0~mm hexagonal pitch, 2.0~mm screen and 1.2~mm accel holes, 1~mm grids and gap), with the section box on lattice mirror planes, screen $+1650$~V and accel $-350$~V. It gives a 95\% divergence of about 18.9$^\circ$ and a minimum axis potential of about $-260$~V. The GUI import path builds the same domain node for node and gives the same values (README).
+
+\subsection{Space-charge neutralisation}
+
+An isolated beamlet (8$\times$8$\times$20~mm, Neumann downstream face, screen $+800$~V, accel $-300$~V) run without and with the floating plume (README): without neutralisation the drift-region potential rises about 207~V above the accel grid and the beamlet spreads (95\% divergence 17.8$^\circ$, rms radius 1.96~mm); with \code{plumeFloating} the potential stays flat within about 12~V and the beam stays narrow (14.7$^\circ$, 1.53~mm).
+
+\subsection{NSTAR Erosion Benchmark}
+
+Results will be added.
+
+% =====================================================================
+\section{Known Limitations}
+% =====================================================================
+
+\begin{enumerate}[leftmargin=*]
+  \item \textbf{Xenon only.} The ion mass, Bohm speed, CEX cross-section, sputter projectile and SEE projectile are hard-wired to Xe$^+$. Kr and Ar data exist in the tables but cannot be selected. Only singly charged ions are modelled.
+  \item \textbf{Artificial electron mass.} All kinetic electrons have $m_e^* = M_{\text{Xe}}/100$ (about 2400 real electron masses). Their speeds, transit times and gyration are therefore unphysical; kinetic electron results (SEE, neutraliser, RF) are qualitative.
+  \item \textbf{Neutral gas.} Static density, uniform within each of two $z$ zones (up to and beyond the last grid); CEX only for $z \ge z_1$; no repeated CEX; fast neutrals, elastic and electron--neutral collisions are not modelled.
+  \item \textbf{Upstream plasma.} The Boltzmann electron term is applied in the whole domain with $V$ capped at $V_p$. Injected ions follow a drifting Gaussian in $v_z$ (with default $T_i/T_e$ about 11\% start backwards).
+  \item \textbf{Voxel geometry.} Surfaces are staircases. Normals are averages over a radius of 3 cells (test 17: mean error $< 5^\circ$, worst $< 12^\circ$ on a barrel) and cannot resolve features smaller than about 3 cells. Erosion removes whole cells only.
+  \item \textbf{Erosion physics.} Only ion impacts sputter; no redeposition, no temperature or surface-condition dependence. Empirical constants with open questions: Mo $W$ (2.39 vs $0.45U_s$) \unv; the Yamamura angular constants are from 30~keV data and fixed in energy, and the energy-dependent form's $f_s$ and $\psi$ units are \unv; the Yamamura--Tawara thresholds for Xe$\to$Mo and Xe$\to$C are far above measurements; the Eckstein fits are xenon-only, and measured Xe$\to$Mo data sets differ by about $2\times$ above 100~eV~\cite{doerner2003,zoerb2005,williams2003}.
+  \item \textbf{SEE constants.} Kinetic-emission constants are an estimate from Sn/Xe on Cu/Sn/steel, not Mo \unv. Hagstrum's clean-surface Mo yields at 10~eV are applied at all energies to grids that are in practice contaminated. No measured Xe$^+$ yields for C and Ti; Baragiola gives 0 for Xe$^+$ on graphite. The Vaughan constants mix the 0.62/0.25 exponent set with $E_0 = 12.5$~eV; their attribution is \unv, and $\delta_{\max}$/$E_{\max}$ vary widely between data sets (CRC values \unv). The graphite work function of 5~eV is not graphite-specific \unv. Chung--Everhart energies are not capped at the primary energy.
+  \item \textbf{Thermal model.} Constant properties; one emissivity for all materials; each exposed face radiates to 300~K with no view factors or inter-surface exchange; domain faces are adiabatic (no conduction to the grid mounts); only ion kinetic energy heats.
+  \item \textbf{Dimensional scaling.} The plume temperature and potential are not scaled; erosion per step scales as $s$ relative to an unscaled run, and the thermal model is not scale-invariant (Section~\ref{sec:scaling}); CAD import is unavailable with scaling.
+  \item \textbf{Floating plume balance} counts ions only, not kinetic electrons in the plume.
+  \item \textbf{Magnetic field} is uniform only.
+\end{enumerate}
+
+% =====================================================================
+\appendix
+\section{Code and Comment Discrepancies}\label{app:discrepancies}
+% =====================================================================
+
+The following places in the source have comments or documentation that differ from the code's behaviour. The manual follows the behaviour.
+
+\begin{enumerate}[leftmargin=*]
+  \item \code{Particle.h}, \code{plumeDensity}: automatic density is the ``mean beam-ion density''; the code includes CEX ions.
+  \item \code{Simulator3D.h}: loop order comment differs from \code{step()} (Section~\ref{sec:loop}).
+  \item \code{Simulator3D.cpp}, \code{finishBuild}: ``\textasciitilde500 macro-ions injected per step''; with disc injection the mean is $500(r_1-\Delta x)^2/r_1^2$.
+  \item \code{STEPImporter.h}: ``Units are converted to mm''; the importer does no conversion, the GUI applies a user scale factor.
+  \item \code{Cpp3D/README.md}, ``Physics Model Summary'' and ``Features'': the sputter yield is described as the legacy Xe--Mo fit only, and SEE as a constant 0.02 yield. In the code the defaults are the Eckstein/Yim fit with the Wei angular factor and the Analytic SEE model; the legacy and constant models are options.
+  \item \code{Cpp3D/README.md} test table lists 16 tests; the suite has 19.
+  \item \code{ThermalSolver3D::advance} takes an ion mass argument that it does not use.
+\end{enumerate}
+
+% =====================================================================
+\begin{thebibliography}{99}
+% =====================================================================
+
+\bibitem{birdsall}
+C.~K. Birdsall and A.~B. Langdon, \emph{Plasma Physics via Computer Simulation}, IOP Publishing, Bristol (1991).
+
+\bibitem{boris1970}
+J.~P. Boris, ``Relativistic plasma simulation---optimization of a hybrid code,'' in \emph{Proc.\ 4th Conf.\ on Numerical Simulation of Plasmas}, Naval Research Laboratory, Washington DC (1970), pp.~3--67.
+
+\bibitem{miller2002}
+J.~S. Miller, S.~H. Pullins, D.~J. Levandier, Y.~Chiu and R.~A. Dressler, ``Xenon charge exchange cross sections for electrostatic thruster models,'' \emph{J.\ Appl.\ Phys.} \textbf{91}, 984 (2002).
+
+\bibitem{yt1996}
+Y.~Yamamura and H.~Tawara, ``Energy dependence of ion-induced sputtering yields from monatomic solids at normal incidence,'' \emph{At.\ Data Nucl.\ Data Tables} \textbf{62}, 149--253 (1996).
+
+\bibitem{nifs23}
+Y.~Yamamura and H.~Tawara, ``Energy dependence of ion-induced sputtering yields from monatomic solids at normal incidence,'' NIFS-DATA-23, National Institute for Fusion Science, Nagoya (March 1995). \url{https://www.nifs.ac.jp/report/NIFS-DATA-023.pdf}
+
+\bibitem{ep2003}
+W.~Eckstein and R.~Preuss, ``New fit formulae for the sputtering yield,'' \emph{J.\ Nucl.\ Mater.} \textbf{320}, 209--213 (2003).
+
+\bibitem{yim2017}
+J.~T. Yim, ``A survey of xenon ion sputter yield data and fits relevant to electric propulsion spacecraft integration,'' IEPC-2017-060, 35th International Electric Propulsion Conference (2017); NASA NTRS 20170009068.
+
+\bibitem{ippjam26}
+Y.~Yamamura, Y.~Itikawa and N.~Itoh, ``Angular dependence of sputtering yields of monatomic solids,'' IPPJ-AM-26, Institute of Plasma Physics, Nagoya University (1983).
+
+\bibitem{nakles}
+M.~Nakles, \emph{Experimental and Modeling Studies of Low-Energy Ion Sputtering for Ion Thrusters}, M.S. thesis, Virginia Polytechnic Institute and State University (2004). \url{https://vtechworks.lib.vt.edu/bitstream/handle/10919/10040/nakles_thesis.pdf}
+
+\bibitem{jsass2015}
+``Sputtering yield of carbon-carbon composite due to xenon ion bombardment in ion engines,'' \emph{Trans.\ Japan Soc.\ Aeronaut.\ Space Sci.} \textbf{58}(4) (2015).
+
+\bibitem{doerner2003}
+R.~P. Doerner, D.~G. Whyte and D.~M. Goebel, ``Sputtering yield measurements during low energy xenon plasma bombardment,'' \emph{J.\ Appl.\ Phys.} \textbf{93}, 5816 (2003).
+
+\bibitem{zoerb2005}
+K.~A. Zoerb, J.~D. Williams, D.~D. Williams and A.~P. Yalin, ``Differential sputtering yields of refractory metals by xenon, krypton, and argon ion bombardment at normal and oblique incidences,'' IEPC-2005-293 (2005).
+
+\bibitem{williams2003}
+J.~D. Williams, M.~M. Gardner, M.~L. Johnson and P.~J. Wilbur, ``Xenon sputter yield measurements for ion thruster materials,'' NASA/CR-2003-212306 (2003).
+
+\bibitem{hagstrum1956}
+H.~D. Hagstrum, ``Auger ejection of electrons from molybdenum by noble gas ions,'' \emph{Phys.\ Rev.} \textbf{104}, 672 (1956).
+
+\bibitem{baragiola1979}
+R.~A. Baragiola, E.~V. Alonso, J.~Ferron and A.~Oliva-Florio, ``Ion-induced electron emission from clean metals,'' \emph{Surf.\ Sci.} \textbf{90}, 240 (1979).
+
+\bibitem{anders2014}
+A.~Anders et al., \emph{Appl.\ Phys.\ Lett.} \textbf{105}, 244104 (2014), Eq.~(4); and A.~Anders, ``Physics of high power impulse magnetron sputtering,'' LBNL-62147.
+
+\bibitem{assink2026}
+L.~Assink, PhD thesis, Advanced Research Center for Nanolithography (ARCNL), Amsterdam (2026), Ch.~3. \url{https://ir.arcnl.nl/pub/603/2026-PhD-Thesis-Luc-Assink.pdf}
+
+\bibitem{vaughan1989}
+J.~R.~M. Vaughan, ``A new formula for secondary emission yield,'' \emph{IEEE Trans.\ Electron Devices} \textbf{36}, 1963 (1989).
+
+\bibitem{vaughan1993}
+J.~R.~M. Vaughan, ``Secondary emission formulas,'' \emph{IEEE Trans.\ Electron Devices} \textbf{40}, 830 (1993).
+
+\bibitem{mostajeran2010}
+M.~Mostajeran et al., IPAC'10, paper WEPEA026 (2010), citing J.~R.~M. Vaughan, \emph{IEEE Trans.\ Electron Devices} \textbf{35}, 1172 (1988).
+
+\bibitem{opal2012}
+OPAL secondary-emission model, arXiv:1208.6577 (2012), Eqs.~(5a)--(5c).
+
+\bibitem{swanson2017}
+C.~Swanson and I.~D. Kaganovich, arXiv:1710.01636 (2017), Eq.~(2).
+
+\bibitem{linjoy2005}
+Y.~Lin and D.~C. Joy, ``A new examination of secondary electron yield data,'' \emph{Surf.\ Interface Anal.} \textbf{37}, 895 (2005).
+
+\bibitem{chung1974}
+M.~S. Chung and T.~E. Everhart, ``Simple calculation of energy distribution of low-energy secondary electrons emitted from metals under electron bombardment,'' \emph{J.\ Appl.\ Phys.} \textbf{45}, 707 (1974).
+
+\bibitem{furman2002}
+M.~A. Furman and M.~T.~F. Pivi, ``Probabilistic model for the simulation of secondary electron emission,'' \emph{Phys.\ Rev.\ ST Accel.\ Beams} \textbf{5}, 124404 (2002).
+
+\bibitem{aston1977}
+G.~Aston, ``Ion beam divergence characteristics of two-grid accelerator systems,'' in P.~J. Wilbur, \emph{Mercury Ion Thruster Research -- 1977}, NASA CR-135317, Colorado State University (1977).
+
+\bibitem{aston1978}
+G.~Aston, H.~R. Kaufman and P.~J. Wilbur, ``Ion beam divergence characteristics of two-grid accelerator systems,'' \emph{AIAA J.} \textbf{16}(5), 516--524 (1978).
+
+\bibitem{perales2019}
+Perales et al., IEPC-2019-491 (2019).
+
+\bibitem{goebel2008}
+D.~M. Goebel and I.~Katz, \emph{Fundamentals of Electric Propulsion: Ion and Hall Thrusters}, Wiley (2008).
+
+\bibitem{occt}
+Open CASCADE Technology, \url{https://dev.opencascade.org}.
+
+\end{thebibliography}
+
+\end{document}

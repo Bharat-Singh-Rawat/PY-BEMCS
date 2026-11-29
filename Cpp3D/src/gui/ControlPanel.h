@@ -109,6 +109,10 @@ private:
 
     // Simulation mode
     QComboBox* comboSimMode_;
+    QComboBox* comboMaterial_;
+    QComboBox* comboSputterYield_;
+    QComboBox* comboSputterAngle_;
+    QComboBox* comboSEE_;
 
     // Diagnostics labels
     QLabel* lblIteration_;

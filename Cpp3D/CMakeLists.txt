@@ -34,6 +34,8 @@ set(CORE_SOURCES
     src/core/SputteringModel.cpp
     src/core/ThermalSolver3D.cpp
     src/core/Simulator3D.cpp
+    src/core/Materials.cpp
+    src/core/SecondaryEmission.cpp
 )
 add_library(bemcs_core STATIC ${CORE_SOURCES})
 target_include_directories(bemcs_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -79,6 +81,15 @@ if(BUILD_TESTS)
     add_executable(perveance_sweep benchmarks/perveance_sweep.cpp)
     target_link_libraries(perveance_sweep PRIVATE bemcs_core)
     set_target_properties(perveance_sweep PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+
+    # NSTAR accel-grid pits-and-grooves erosion benchmark
+    add_executable(nstar_erosion benchmarks/nstar_erosion.cpp)
+    target_link_libraries(nstar_erosion PRIVATE bemcs_core)
+    set_target_properties(nstar_erosion PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+
+    add_executable(nstar_rehit benchmarks/nstar_rehit.cpp)
+    target_link_libraries(nstar_rehit PRIVATE bemcs_core)
+    set_target_properties(nstar_rehit PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
 
     # CAD import example: beam extraction through a section of a STEP grid set
     add_executable(cad_beam_extraction examples/cad_beam_extraction.cpp)

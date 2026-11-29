@@ -8,6 +8,10 @@
 #include "core/ParticleManager.h"
 #include "core/CollisionHandler.h"
 #include "core/SputteringModel.h"
+#include "core/Materials.h"
+#include "core/SecondaryEmission.h"
+#include <random>
+#include <algorithm>
 #include "core/ThermalSolver3D.h"
 #include "core/Simulator3D.h"
 #include "geometry/Voxelizer.h"
@@ -232,8 +236,9 @@ int main() {
         SimParams p; p.macroWeight = 1e6; p.accelFactor = 1e3; p.cellFailThreshold = 1e9;
         SputteringModel sm;
         sm.accumulateDamage(g, h, p);
-        double atoms = MOLY_NUMBER_DENSITY * std::pow(g.dx * 1e-3, 3);
-        double want = SputteringModel::sputterYield(500.0) * 1e6 * 1e3 / atoms;
+        double atoms = gridMaterial(p.gridMaterial).numberDensity() * std::pow(g.dx * 1e-3, 3);
+        // No impact velocity recorded -> normal incidence
+        double want = SputteringModel::sputterYield(500.0, 1.0, p) * 1e6 * 1e3 / atoms;
         near(g.damage[id] / want, 1.0, 1e-12, "damage fraction");
     });
 
@@ -512,6 +517,186 @@ int main() {
         CadDomainOptions none = o; none.bodyVoltage.clear();
         check(!buildCadDomain(m, none, p2, d2, err) && err.find("Set Voltage") != std::string::npos,
               "no voltages -> error tells the user what to do");
+    });
+
+    // 17. Surface normals for incidence angles: exact on a flat face, and
+    //     radial on an aperture barrel to within a few degrees.
+    run("Surface normal: flat face and aperture barrel", [] {
+        SimParams p;
+        p.Lx = p.Ly = 4.0; p.Lz = 4.0; p.dx = p.dy = p.dz = 0.05;
+        Grid3D g; g.initialize(p);
+        const double cx = 2.0, cy = 2.0, R = 1.0;     // hole radius 1 mm
+        for (int iz = 0; iz < g.nz; iz++)
+            for (int iy = 0; iy < g.ny; iy++)
+                for (int ix = 0; ix < g.nx; ix++) {
+                    const double x = ix * g.dx, y = iy * g.dy, z = iz * g.dz;
+                    const bool plate = z >= 1.5 && z <= 2.5;
+                    const bool hole = std::hypot(x - cx, y - cy) < R;
+                    if (plate && !hole) g.isBound[g.idx(ix, iy, iz)] = 1;
+                }
+        double n[3];
+        // Downstream face, away from the hole
+        check(g.surfaceNormal(5, 5, static_cast<int>(std::lround(2.5 / g.dz)), n), "face normal found");
+        near(n[2], 1.0, 1e-12, "downstream face normal = +z");
+        // Barrel: max angle error between the normal and the inward radial
+        double worst = 0.0, sum = 0.0; int cnt = 0;
+        const int iz = static_cast<int>(std::lround(2.0 / g.dz));
+        for (int iy = 0; iy < g.ny; iy++)
+            for (int ix = 0; ix < g.nx; ix++) {
+                const size_t id = g.idx(ix, iy, iz);
+                if (!g.isBound[id]) continue;
+                const double x = ix * g.dx - cx, y = iy * g.dy - cy, r = std::hypot(x, y);
+                if (r > R + 0.75 * g.dx) continue;       // first solid ring only
+                if (!g.surfaceNormal(ix, iy, iz, n)) continue;
+                const double c = std::clamp(-(n[0] * x + n[1] * y) / r, -1.0, 1.0);
+                const double a = std::acos(c) * 180.0 / PI;
+                worst = std::max(worst, a); sum += a; cnt++;
+            }
+        check(cnt > 0 && sum / cnt < 5.0, "barrel normal: mean error < 5 deg", sum / cnt, 5.0);
+        check(worst < 12.0, "barrel normal: worst error < 12 deg", worst, 12.0);
+        std::printf("    (barrel normal error: mean %.1f, worst %.1f deg over %d nodes)\n",
+                    sum / cnt, worst, cnt);
+    });
+
+    // 18. Sputter yield models against their sources.
+    run("Sputter yields: Yamamura-Tawara, Eckstein Xe fit, angular", [] {
+        const auto& Xe = projectile(IonGas::Xenon);
+        const auto& Ar = projectile(IonGas::Argon);
+        const auto& Mo = gridMaterial(GridMaterialId::Molybdenum);
+        const auto& C = gridMaterial(GridMaterialId::Graphite);
+        const auto& Ti = gridMaterial(GridMaterialId::Titanium);
+        // Thresholds [YT96 eqs. 18-19]; Xe->C 160.84 eV quoted by JSASS 2015
+        near(SputteringModel::thresholdYamamuraTawara(Xe, C), 160.84, 0.1, "YT Eth Xe->C");
+        near(SputteringModel::thresholdYamamuraTawara(Xe, Mo), 46.8, 0.1, "YT Eth Xe->Mo");
+        check(SputteringModel::yieldYamamuraTawara(40.0, Xe, Mo) == 0.0, "YT zero below threshold");
+        // Formula evaluation (research notes, Section 2.1)
+        const double ref[][3] = {{100, 0.0333, 0}, {500, 0.627, 0}, {1000, 1.181, 0}, {1500, 1.598, 0}};
+        for (auto& r : ref)
+            near(SputteringModel::yieldYamamuraTawara(r[0], Xe, Mo) / r[1], 1.0, 0.005, "YT Xe->Mo");
+        near(SputteringModel::yieldYamamuraTawara(1000, Ar, Ti) / 0.734, 1.0, 0.005, "YT Ar->Ti 1 keV");
+        // Eckstein Xe->Mo fit vs measurements: Doerner et al. 2003 (15-100 eV,
+        // spectroscopic) within 35%, and every point within a factor 3
+        // (the data sets themselves differ by ~2x above 100 eV)
+        const double doerner[][2] = {{15, 2.5e-7}, {20, 1.7e-5}, {30, 3.0e-4}, {50, 3.6e-3},
+                                     {100, 0.03}};
+        for (auto& d : doerner) {
+            const double r = SputteringModel::yieldEcksteinXe(d[0], Mo) / d[1];
+            check(r > 0.65 && r < 1.35, "Eckstein Xe->Mo vs Doerner 2003", r, 1.0);
+        }
+        const double other[][2] = {{150, 0.059}, {200, 0.162}, {500, 0.44}, {1000, 1.11},
+                                   {1500, 1.54}};   // Doerner, Zoerb 2005
+        for (auto& d : other) {
+            const double r = SputteringModel::yieldEcksteinXe(d[0], Mo) / d[1];
+            check(r > 1.0 / 3.0 && r < 3.0, "Eckstein Xe->Mo vs data (factor 3)", r, 1.0);
+        }
+        // Wei angular fits [YIM17 Table 7]: peak height and angle
+        struct W { const GridMaterial* m; double peak, angle; };
+        for (W w : {W{&Mo, 1.9, 56}, W{&Ti, 4.6, 62}, W{&C, 3.1, 66}}) {
+            double best = 0, at = 0;
+            for (double a = 0; a < 89.9; a += 0.1) {
+                double y = SputteringModel::angularWei(a * PI / 180, *w.m);
+                if (y > best) { best = y; at = a; }
+            }
+            near(best, w.peak, 0.06, std::string("Wei peak ") + w.m->name);
+            near(at, w.angle, 1.0, std::string("Wei peak angle ") + w.m->name);
+        }
+        near(SputteringModel::angularWei(0.0, Mo), 1.0, 1e-12, "Wei = 1 at normal incidence");
+        check(SputteringModel::angularWei(0.5 * PI, Mo) == 0.0, "Wei = 0 at grazing");
+        // Combined selector: oblique impact sputters more than normal
+        SimParams p;
+        const double y0 = SputteringModel::sputterYield(300, 1.0, p);
+        const double y60 = SputteringModel::sputterYield(300, 0.5, p);
+        near(y60 / y0, SputteringModel::angularWei(PI / 3, Mo), 1e-12, "selector applies angle");
+    });
+
+    // 19. Secondary electron emission models.
+    run("SEE: Baragiola, measured yields, Vaughan, Chung-Everhart", [] {
+        const auto& Mo = gridMaterial(GridMaterialId::Molybdenum);
+        const auto& C = gridMaterial(GridMaterialId::Graphite);
+        // Baragiola gamma_p = 0.032 (0.78 Ei - 2 phi), phi = 4.6 eV
+        near(SEE::ionPotentialBaragiola(15.7596, 4.6), 0.0989, 5e-4, "Baragiola Ar+ Mo");
+        near(SEE::ionPotentialBaragiola(12.1298, 4.6), 0.0084, 5e-4, "Baragiola Xe+ Mo");
+        check(SEE::ionPotential(IonGas::Xenon, C) == 0.0, "Baragiola Xe+ graphite = 0 (below cut-off)");
+        // Measured values take precedence (Hagstrum 1956, clean Mo)
+        near(SEE::ionPotential(IonGas::Xenon, Mo), 0.022, 1e-12, "Xe+ Mo measured");
+        near(SEE::ionPotential(IonGas::Argon, Mo), 0.122, 1e-12, "Ar+ Mo measured");
+        // Kinetic emission: zero below 3e4 m/s (a 300 eV Xe ion is ~21 km/s)
+        check(SEE::ionKinetic(std::sqrt(2 * 300 * Q_E / M_XE)) == 0.0, "no kinetic SEE at 300 eV Xe");
+        // Vaughan: peak delta_max at E_max for normal incidence
+        near(SEE::vaughan(Mo.vaughanEmax_eV, 0.0, Mo), Mo.vaughanDeltaMax, 1e-12, "Vaughan peak");
+        check(SEE::vaughan(10.0, 0.0, Mo) == 0.0, "Vaughan zero below E0");
+        check(SEE::vaughan(200, 0.0, Mo) < SEE::vaughan(500, 0.0, Mo), "Vaughan rises to E_max");
+        check(SEE::vaughan(2000, 0.0, Mo) < SEE::vaughan(500, 0.0, Mo), "Vaughan falls after E_max");
+        check(SEE::vaughan(500, 1.0, Mo) > SEE::vaughan(500, 0.0, Mo), "Vaughan larger at oblique incidence");
+        // Chung-Everhart sampler: median phi (untruncated), peak near phi/3
+        std::mt19937 rng(7); std::uniform_real_distribution<double> U(0, 1);
+        const double phi = 4.6;
+        std::vector<double> e(200000);
+        for (auto& x : e) x = SEE::chungEverhartEnergy(phi, 1.0 - U(rng), 1e9);
+        std::nth_element(e.begin(), e.begin() + e.size() / 2, e.end());
+        near(e[e.size() / 2] / phi, 1.0, 0.02, "Chung-Everhart median = phi");
+        std::vector<int> hist(60, 0);
+        for (double x : e) if (x < 6.0) hist[static_cast<int>(x / 0.1)]++;
+        const int peak = static_cast<int>(std::max_element(hist.begin(), hist.end()) - hist.begin());
+        near((peak + 0.5) * 0.1, phi / 3.0, 0.25, "Chung-Everhart peak = phi/3");
+        double emax = 0;
+        for (int k = 0; k < 10000; k++) emax = std::max(emax, SEE::chungEverhartEnergy(phi, 1.0 - U(rng)));
+        check(emax <= 50.0 + 1e-9, "Chung-Everhart capped at 50 eV", emax, 50);
+    });
+
+    // 20. Per-particle weights and CEX splitting: charge, particle weight
+    //     and sputter damage are conserved when CEX ions are split.
+    run("CEX splitting conserves charge, weight and damage", [] {
+        SimParams p;
+        p.Lx = p.Ly = 1.0; p.Lz = 2.0; p.dx = p.dy = p.dz = 0.1;
+        p.firstGridZ_mm = 0.0; p.dt = 1e-9;
+        p.neutralDensity = 1e25;                 // collision probability ~1
+        p.cexSplit = 8;
+        Grid3D g; g.initialize(p);
+        ParticleArray a;
+        const int N = 50; const double W = 1000.0;
+        for (int i = 0; i < N; i++)
+            a.add(0.5, 0.5, 1.0, 0, 0, 4e4, Species::Ion, W);
+        CollisionHandler ch; ch.seed(3);
+        ch.processCEX(a, g, p);
+        double wsum = 0; int ncex = 0;
+        for (size_t i = 0; i < a.count; i++) {
+            wsum += a.weight[i];
+            ncex += a.species[i] == Species::CEX_Ion;
+        }
+        check(a.count == static_cast<size_t>(N * 8), "N x k particles after splitting", a.count, N * 8);
+        check(ncex == N * 8, "all CEX", ncex, N * 8);
+        near(wsum / (N * W), 1.0, 1e-12, "total weight conserved");
+        // Deposited charge follows the per-particle weights
+        ParticleManager pm;
+        pm.accumulateCharge(a, g, +1.0, W);      // macroWeight argument must be ignored
+        g.finalizeChargeDensity();
+        const double cellV = std::pow(g.dx * 1e-3, 3);
+        double total = 0.0;
+        for (int iz = 0; iz < g.nz; iz++)
+            for (int iy = 0; iy < g.ny; iy++)
+                for (int ix = 0; ix < g.nx; ix++)
+                    total += g.rho[g.idx(ix, iy, iz)] * g.nodeVolumeFraction(ix, iy, iz) * cellV;
+        near(total / (Q_E * N * W), 1.0, 1e-9, "deposited charge = Q x total weight");
+        // Damage uses each hit's weight: k hits of W/k = 1 hit of W
+        Grid3D g2 = plates(0.0, 1.0, 1.0, 0.1);
+        const size_t id = g2.idx(3, 3, 5); g2.isBound[id] = 1;
+        ParticleManager::HitInfo one, split;
+        one.hitIndices = {0}; one.hitEnergies_eV = {300.0};
+        one.hitIx = {3}; one.hitIy = {3}; one.hitIz = {5}; one.hitWeight = {W};
+        for (int j = 0; j < 8; j++) {
+            split.hitIndices.push_back(j); split.hitEnergies_eV.push_back(300.0);
+            split.hitIx.push_back(3); split.hitIy.push_back(3); split.hitIz.push_back(5);
+            split.hitWeight.push_back(W / 8);
+        }
+        SimParams q; q.cellFailThreshold = 1e9; q.macroWeight = 12345.0;   // must not be used
+        SputteringModel sm;
+        Grid3D gA = g2, gB = g2;
+        sm.accumulateDamage(gA, one, q); sm.accumulateDamage(gB, split, q);
+        near(gB.damage[id] / gA.damage[id], 1.0, 1e-12, "8 hits of W/8 = 1 hit of W");
+        const double want = SputteringModel::sputterYield(300.0, 1.0, q) * W /
+                            (gridMaterial(q.gridMaterial).numberDensity() * std::pow(g2.dx * 1e-3, 3));
+        near(gA.damage[id] / want, 1.0, 1e-12, "damage uses the hit weight, not macroWeight");
     });
 
     std::printf("\n%d checks, %d failures\n", g_checks, g_failures);
