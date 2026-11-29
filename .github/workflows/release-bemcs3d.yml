@@ -95,8 +95,10 @@ jobs:
         run: |
           iscc="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
           [[ -f "$iscc" ]] || { choco install innosetup -y --no-progress; }
-          "$iscc" /DAppVersion="$VERSION" /DStageDir="$(cygpath -w "$PWD/stage")" \
-                  /DOutDir="$(cygpath -w "$PWD/dist")" Cpp3D/packaging/windows/pybemcs3d.iss
+          # Git Bash would rewrite the /D... switches into paths
+          MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' "$iscc" /DAppVersion="$VERSION" \
+                  /DStageDir="$(cygpath -w "$PWD/stage")" /DOutDir="$(cygpath -w "$PWD/dist")" \
+                  "$(cygpath -w "$PWD/Cpp3D/packaging/windows/pybemcs3d.iss")"
       - uses: actions/upload-artifact@v4
         with:
           name: windows-installer
