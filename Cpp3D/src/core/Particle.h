@@ -183,6 +183,12 @@ struct SimParams {
     // fills the discharge chamber; ions that hit the screen grid are lost)
     // instead of only inside the screen aperture.
     bool   injectFullCrossSection = false;
+    // Emitter rectangle [mm, domain coordinates]: when set, ions are
+    // injected uniformly over [injectX0,injectX1] x [injectY0,injectY1]
+    // instead of the aperture disc or the full cross-section (e.g. an
+    // emitter surface picked in the CAD import dialog).
+    bool   injectBox = false;
+    double injectX0 = 0.0, injectX1 = 0.0, injectY0 = 0.0, injectY1 = 0.0;
 
     // Simulation mode
     enum Mode { Both, Thermal, Erosion };

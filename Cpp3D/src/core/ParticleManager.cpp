@@ -41,6 +41,9 @@ void ParticleManager::injectIons(ParticleArray& ions, const Grid3D& grid,
 
     if (params.injectFullCrossSection)
         injectionArea = (grid.Lx * 1e-3) * (grid.Ly * 1e-3);
+    if (params.injectBox)
+        injectionArea = ((params.injectX1 - params.injectX0) * 1e-3) *
+                        ((params.injectY1 - params.injectY0) * 1e-3);
     double I_ion = Q_E * 0.61 * params.plasmaDensity * v_bohm * injectionArea;
     double chargePerMacro = Q_E * params.macroWeight;
     double numInjectFloat = (I_ion * params.dt) / chargePerMacro;
@@ -56,7 +59,10 @@ void ParticleManager::injectIons(ParticleArray& ions, const Grid3D& grid,
 
     for (int i = 0; i < numInject; i++) {
         double px, py;
-        if (params.injectFullCrossSection) {
+        if (params.injectBox) {
+            px = params.injectX0 + (params.injectX1 - params.injectX0) * uniform_(rng_);
+            py = params.injectY0 + (params.injectY1 - params.injectY0) * uniform_(rng_);
+        } else if (params.injectFullCrossSection) {
             px = grid.Lx * uniform_(rng_);
             py = grid.Ly * uniform_(rng_);
         } else {

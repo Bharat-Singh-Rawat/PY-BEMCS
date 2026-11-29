@@ -17,6 +17,7 @@
 
 #include "gui/MainWindow.h"
 #include "gui/Theme.h"
+#include "gui/AboutDialog.h"
 #include <QApplication>
 #include <QSurfaceFormat>
 #include <QTimer>
@@ -44,6 +45,8 @@ int main(int argc, char* argv[]) {
     app.setApplicationName("PYBEMCS-3D");
     app.setApplicationVersion("1.0.0");
     app.setOrganizationName("Dr. Bharat Singh Rawat");
+    app.setWindowIcon(BEMCS::pybemcsAppIcon());
+    app.setDesktopFileName("pybemcs3d");
 
     BEMCS::Theme::apply(app);
 

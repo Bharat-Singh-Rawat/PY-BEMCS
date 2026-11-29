@@ -25,12 +25,22 @@ struct Tetrahedron {
     int materialId = 0;
 };
 
+// CAD edge, discretised as a polyline (for picking and display; the
+// voxeliser uses only the triangles)
+struct EdgeCurve {
+    int edgeId = -1;              // CAD edge index from STEP topology
+    int bodyId = -1;              // solid it belongs to
+    std::vector<int> faceIds;     // CAD faces sharing this edge
+    std::vector<Vec3> points;
+};
+
 // Surface mesh (for geometry representation and boundary conditions)
 struct SurfaceMesh {
     std::vector<Vec3> vertices;
     std::vector<Triangle> triangles;
+    std::vector<EdgeCurve> edges;
 
-    void clear() { vertices.clear(); triangles.clear(); }
+    void clear() { vertices.clear(); triangles.clear(); edges.clear(); }
     bool empty() const { return triangles.empty(); }
 
     // Compute axis-aligned bounding box

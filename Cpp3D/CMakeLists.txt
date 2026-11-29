@@ -53,6 +53,7 @@ add_library(bemcs_geometry STATIC
     src/geometry/MeshGenerator.cpp
     src/geometry/STEPImporter.cpp
     src/geometry/Voxelizer.cpp
+    src/geometry/CadDomain.cpp
 )
 target_link_libraries(bemcs_geometry PUBLIC bemcs_core)
 set_target_properties(bemcs_geometry PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
@@ -117,6 +118,8 @@ endif()
 
 set(GUI_SOURCES
     src/gui/MainWindow.cpp
+    src/gui/SimulationThread.cpp
+    src/gui/AboutDialog.cpp
     src/gui/SimulationView3D.cpp
     src/gui/ControlPanel.cpp
     src/gui/MeshingDialog.cpp
@@ -128,6 +131,7 @@ set(GUI_SOURCES
 add_executable(${PROJECT_NAME}
     src/main.cpp
     ${GUI_SOURCES}
+    resources/pybemcs.qrc
 )
 
 target_include_directories(${PROJECT_NAME} PRIVATE

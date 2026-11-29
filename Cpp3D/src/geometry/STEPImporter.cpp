@@ -25,6 +25,13 @@
 #include <gp_Pnt.hxx>
 #include <gp_Vec.hxx>
 #include <Standard_Handle.hxx>
+#include <TopExp.hxx>
+#include <TopoDS_Edge.hxx>
+#include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
+#include <TopTools_DataMapOfShapeInteger.hxx>
+#include <TopTools_ListOfShape.hxx>
+#include <BRepAdaptor_Curve.hxx>
+#include <GCPnts_TangentialDeflection.hxx>
 #endif
 
 namespace BEMCS {
@@ -96,6 +103,8 @@ bool STEPImporter::import(const std::string& filePath, SurfaceMesh& outMesh,
     // If the shape has no solids (e.g. a shell), fall back to flat face iteration.
     int globalVertexOffset = 0;
     int cadFaceIndex = 0;
+    int cadEdgeIndex = 0;
+    TopTools_DataMapOfShapeInteger faceIndex;   // face shape -> cadFaceIndex
 
     auto extractFace = [&](const TopoDS_Face& face, int bodyIdx) {
         TopLoc_Location location;
@@ -139,8 +148,36 @@ bool STEPImporter::import(const std::string& filePath, SurfaceMesh& outMesh,
             outMesh.triangles.push_back(tri);
         }
 
+        faceIndex.Bind(face, cadFaceIndex);
         globalVertexOffset += nbNodes;
         cadFaceIndex++;
+    };
+
+    // Edges of a solid as polylines, with the faces that share them
+    auto extractEdges = [&](const TopoDS_Shape& solid, int bodyIdx) {
+        TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
+        TopExp::MapShapesAndAncestors(solid, TopAbs_EDGE, TopAbs_FACE, edgeFaces);
+        for (int i = 1; i <= edgeFaces.Extent(); i++) {
+            const TopoDS_Edge& edge = TopoDS::Edge(edgeFaces.FindKey(i));
+            if (BRep_Tool::Degenerated(edge)) continue;
+            EdgeCurve ec;
+            try {
+                BRepAdaptor_Curve curve(edge);
+                GCPnts_TangentialDeflection disc(curve, angDefl, meshDeflection);
+                for (int k = 1; k <= disc.NbPoints(); k++) {
+                    gp_Pnt pt = disc.Value(k);
+                    ec.points.push_back(Vec3(pt.X(), pt.Y(), pt.Z()));
+                }
+            } catch (...) {
+                continue;
+            }
+            if (ec.points.size() < 2) continue;
+            for (TopTools_ListOfShape::Iterator it(edgeFaces.FindFromIndex(i)); it.More(); it.Next())
+                if (faceIndex.IsBound(it.Value())) ec.faceIds.push_back(faceIndex.Find(it.Value()));
+            ec.edgeId = cadEdgeIndex++;
+            ec.bodyId = bodyIdx;
+            outMesh.edges.push_back(std::move(ec));
+        }
     };
 
     // Check if there are solids in the shape
@@ -190,6 +227,7 @@ bool STEPImporter::import(const std::string& filePath, SurfaceMesh& outMesh,
                  faceExp.Next()) {
                 extractFace(TopoDS::Face(faceExp.Current()), bodyIndex);
             }
+            extractEdges(solid, bodyIndex);
         }
     } else {
         // No solids — iterate faces directly, all body 0
