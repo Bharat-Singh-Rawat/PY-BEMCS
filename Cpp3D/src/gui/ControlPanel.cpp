@@ -143,6 +143,35 @@ void ControlPanel::setupUI() {
                             "has been sputtered away (1.0 = whole voxel).");
     mainLay->addLayout(row);
 
+    // Surface physics models (core/Materials.h, SputteringModel, SecondaryEmission)
+    auto comboRow = [&](const QString& label, QComboBox*& combo, const QStringList& items,
+                        const QString& tip) {
+        auto r = new QHBoxLayout();
+        r->addWidget(new QLabel(label));
+        combo = new QComboBox();
+        combo->addItems(items);
+        combo->setToolTip(tip);
+        r->addWidget(combo, 1);
+        mainLay->addLayout(r);
+    };
+    comboRow("Grid Material:", comboMaterial_, {"Molybdenum", "Graphite", "Titanium"},
+             "Sets the sputter constants, atom density, electron emission\n"
+             "and thermal properties of the grids.");
+    comboRow("Sputter Yield:", comboSputterYield_,
+             {"Eckstein (Xe fit, Yim 2017)", "Yamamura-Tawara 1996", "Legacy fit"},
+             "Energy dependence at normal incidence.\n"
+             "Eckstein: fitted to measured Xe data down to ~15 eV (recommended).\n"
+             "Yamamura-Tawara: analytic; threshold 47 eV for Xe-Mo.\n"
+             "Legacy: 1.05e-4 (E - 30)^1.5, the original Xe-Mo fit.");
+    comboRow("Sputter Angle:", comboSputterAngle_,
+             {"Wei (Xe fit, Yim 2017)", "Yamamura (Xe-Mo, 30 keV fit)", "None (normal)"},
+             "Incidence-angle dependence; the angle is taken from the\n"
+             "local surface normal at each impact.");
+    comboRow("Secondary e-:", comboSEE_, {"Analytic", "Constant (0.02)"},
+             "Analytic: measured/Baragiola ion-induced yield, Vaughan\n"
+             "electron-induced yield, Chung-Everhart energies.\n"
+             "Constant: 2% per ion impact, 2 eV electrons (original).");
+
     mainLay->addSpacing(10);
 
     // ── 4. DOMAIN SETTINGS ─────────────────────────────────────────────
@@ -455,6 +484,12 @@ SimParams ControlPanel::getParams() const {
     p.dz = spinDx_->value();
 
     // Sim mode
+    p.gridMaterial = static_cast<GridMaterialId>(comboMaterial_->currentIndex());
+    p.sputterYield = static_cast<SimParams::SputterYield>(comboSputterYield_->currentIndex());
+    p.sputterAngular = static_cast<SimParams::SputterAngular>(comboSputterAngle_->currentIndex());
+    p.seeModel = comboSEE_->currentIndex() == 0 ? SimParams::SEEModel::Analytic
+                                                : SimParams::SEEModel::Constant;
+
     int modeIdx = comboSimMode_->currentIndex();
     p.simMode = (modeIdx == 0) ? SimParams::Both
               : (modeIdx == 1) ? SimParams::Thermal
