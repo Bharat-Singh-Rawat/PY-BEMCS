@@ -11,6 +11,7 @@
 #include "core/ThermalSolver3D.h"
 #include "core/Simulator3D.h"
 #include "geometry/Voxelizer.h"
+#include "geometry/CadDomain.h"
 
 #include <cmath>
 #include <cstdio>
@@ -399,6 +400,118 @@ int main() {
         check(vmin > -200.0 - 20.0, "plume potential not below the accel grid", vmin, -200);
         check(vmax < 800.0 + 20.0, "plume potential below the source plasma", vmax, 820);
         check(g.plumeDensity > 0.0, "plume electrons active", g.plumeDensity, 1);
+    });
+
+    // 16. CAD electrodes -> domain (GUI STEP import path): two slab
+    //     electrodes given out of order, a third body with no voltage, and
+    //     the source face on the downstream side, so the geometry must be
+    //     mirrored and the electrodes come out screen-first along +z.
+    run("CAD import: electrode order, voltages and masks", [] {
+        SurfaceMesh m;
+        auto box = [&m](double x0, double x1, double y0, double y1, double z0, double z1,
+                        int body, int faceBase) {
+            const int b = static_cast<int>(m.vertices.size());
+            for (int k = 0; k < 8; k++)
+                m.vertices.push_back(Vec3(k & 1 ? x1 : x0, k & 2 ? y1 : y0, k & 4 ? z1 : z0));
+            const int q[6][4] = {{0,1,3,2},{4,6,7,5},{0,4,5,1},{2,3,7,6},{0,2,6,4},{1,5,7,3}};
+            for (int f = 0; f < 6; f++)
+                for (int t = 0; t < 2; t++) {
+                    Triangle tri;
+                    tri.vertices = t ? std::array<int,3>{b+q[f][0], b+q[f][2], b+q[f][3]}
+                                     : std::array<int,3>{b+q[f][0], b+q[f][1], b+q[f][2]};
+                    tri.faceId = faceBase + f; tri.bodyId = body;
+                    m.triangles.push_back(tri);
+                }
+        };
+        // CAD frame: body 0 (accel, -200 V) at z 10..11, body 1 (screen,
+        // 1000 V) at z 12..12.5, body 2 = bolt with no voltage. The plasma
+        // is on the high-z side (source face = top face of the screen).
+        box(0, 4, 0, 3, 10.0, 11.0, 0, 0);
+        box(0, 4, 0, 3, 12.0, 12.5, 1, 6);
+        box(1, 2, 1, 2, 9.0, 13.0, 2, 12);
+        CadDomainOptions o;
+        o.bodyVoltage = {{0, -200.0}, {1, 1000.0}};
+        o.hasEmitter = true;               // emitter = the screen's z = 12.5 face
+        o.emitLo = Vec3(0, 0, 12.5); o.emitHi = Vec3(4, 3, 12.5);
+        o.cellSize_mm = 0.1; o.upstream_mm = 1.0; o.drift_mm = 3.0;
+        SimParams p; CadDomain d; std::string err;
+        bool ok = buildCadDomain(m, o, p, d, err);
+        check(ok, "buildCadDomain succeeds: " + err);
+        if (!ok) return;
+        check(d.mirroredZ, "geometry mirrored so the plasma is upstream");
+        check(d.skippedBodies == 1, "bolt without a voltage skipped", d.skippedBodies, 1);
+        check(d.voltages.size() == 2, "two electrodes", d.voltages.size(), 2);
+        near(d.voltages[0], 1000.0, 0, "first electrode is the screen");
+        near(d.voltages[1], -200.0, 0, "second electrode is the accel");
+        near(p.grids[0].thickness_mm, 0.5, 1e-9, "screen thickness");
+        near(p.grids[0].gap_mm, 1.0, 1e-9, "screen-accel gap");
+        near(p.grids[1].thickness_mm, 1.0, 1e-9, "accel thickness");
+        near(p.firstGridZ_mm, 1.0, 1e-9, "upstream plasma length");
+        near(p.Lx, 4.0, 1e-9, "Lx = electrode x extent");
+        near(p.Lz, 1.0 + 0.5 + 1.0 + 1.0 + 3.0, 1e-9, "Lz");
+        check(p.injectFullCrossSection, "full cross-section injection");
+        // Voxel counts: nodes strictly inside each slab
+        Grid3D g; g.initialize(p);
+        size_t n0 = 0, n1 = 0;
+        for (size_t i = 0; i < g.totalCells; i++) { n0 += d.masks[0][i]; n1 += d.masks[1][i]; }
+        check(n0 > 0 && n1 > 0, "both masks non-empty", n0, n1);
+        near(double(n1) / n0, 2.0, 0.35, "accel/screen node ratio ~ thickness ratio");
+        // Each mask lies in its own z band
+        bool band = true;
+        for (int iz = 0; iz < g.nz; iz++)
+            for (int iy = 0; iy < g.ny; iy++)
+                for (int ix = 0; ix < g.nx; ix++) {
+                    size_t i = g.idx(ix, iy, iz); double z = iz * g.dz;
+                    if (d.masks[0][i] && (z < 1.0 - 1e-9 || z > 1.5 + 1e-9)) band = false;
+                    if (d.masks[1][i] && (z < 2.5 - 1e-9 || z > 3.5 + 1e-9)) band = false;
+                }
+        check(band, "masks in the right z bands");
+        // The simulator accepts it and pins the electrode voltages
+        Simulator3D sim; sim.buildDomainFromMasks(p, d.masks, d.voltages);
+        size_t hit = 0;
+        for (size_t i = 0; i < g.totalCells; i++)
+            if (d.masks[0][i]) { hit++; check(std::abs(sim.getGrid().V_fixed[i] - 1000.0) < 1e-9, "screen node V"); break; }
+        check(hit == 1, "screen node found");
+
+        // Overlapping electrodes at different voltages are rejected
+        CadDomainOptions bad = o; bad.bodyVoltage[2] = 0.0;
+        CadDomain d2; SimParams p2;
+        check(!buildCadDomain(m, bad, p2, d2, err), "overlapping electrodes rejected");
+        // Emitter: a 1 x 1 mm patch 1.5 mm above the screen (upstream in
+        // the mirrored frame). The plasma must start there and ions must
+        // enter only over the patch.
+        {
+            CadDomainOptions e = o;
+            e.emitLo = Vec3(1, 1, 14.0); e.emitHi = Vec3(2, 2, 14.0);
+            SimParams pe; pe.rngSeed = 3; CadDomain de;
+            check(buildCadDomain(m, e, pe, de, err), "emitter patch accepted: " + err);
+            check(de.emitterSetsUpstream, "plasma starts at the emitter");
+            near(pe.firstGridZ_mm, 1.5, 1e-9, "upstream length = emitter-screen distance");
+            check(pe.injectBox, "injection limited to the emitter");
+            near(pe.injectX0, 1.0, 1e-9, "inject x0"); near(pe.injectX1, 2.0, 1e-9, "inject x1");
+            near(pe.injectY0, 1.0, 1e-9, "inject y0"); near(pe.injectY1, 2.0, 1e-9, "inject y1");
+            Simulator3D se; se.buildDomainFromMasks(pe, de.masks, de.voltages);
+            se.step(pe);
+            const ParticleArray& I = se.getIons();
+            size_t n = 0, outside = 0;
+            for (size_t i = 0; i < I.count; i++) {
+                if (!I.alive[i]) continue;
+                n++;
+                if (I.x[i] < 0.9 || I.x[i] > 2.1 || I.y[i] < 0.9 || I.y[i] > 2.1) outside++;
+            }
+            check(n > 100, "ions injected", n, 500);
+            check(outside == 0, "all new ions inside the emitter patch", outside, 0);
+        }
+        // Emitter outside the domain is rejected
+        {
+            CadDomainOptions e = o; e.emitLo = Vec3(10, 10, 14); e.emitHi = Vec3(11, 11, 14);
+            CadDomain de; SimParams pe;
+            check(!buildCadDomain(m, e, pe, de, err), "emitter outside domain rejected");
+        }
+        // No voltages -> helpful error
+        CadDomainOptions none = o; none.bodyVoltage.clear();
+        check(!buildCadDomain(m, none, p2, d2, err) && err.find("Set Voltage") != std::string::npos,
+              "no voltages -> error tells the user what to do");
     });
 
     std::printf("\n%d checks, %d failures\n", g_checks, g_failures);

@@ -226,11 +226,7 @@ void ControlPanel::setupUI() {
     btnStartStop_->setObjectName("primary");
     btnStartStop_->setToolTip("Start or pause the simulation");
     connect(btnStartStop_, &QPushButton::clicked, [this]() {
-        isRunning_ = !isRunning_;
-        btnStartStop_->setText(isRunning_ ? "Pause" : "Start");
-        btnStartStop_->setProperty("role", isRunning_ ? "destructive" : "");
-        btnStartStop_->style()->unpolish(btnStartStop_);
-        btnStartStop_->style()->polish(btnStartStop_);
+        setRunning(!isRunning_);
         emit startStopToggled(isRunning_);
     });
     runRow->addWidget(btnStartStop_);
@@ -525,6 +521,14 @@ SimParams ControlPanel::getParams() const {
     }
 
     return p;
+}
+
+void ControlPanel::setRunning(bool running) {
+    isRunning_ = running;
+    btnStartStop_->setText(isRunning_ ? "Pause" : "Start");
+    btnStartStop_->setProperty("role", isRunning_ ? "destructive" : "");
+    btnStartStop_->style()->unpolish(btnStartStop_);
+    btnStartStop_->style()->polish(btnStartStop_);
 }
 
 int ControlPanel::stepsPerFrame() const {

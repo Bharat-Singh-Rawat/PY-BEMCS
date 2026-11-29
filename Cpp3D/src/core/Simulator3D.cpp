@@ -63,6 +63,9 @@ void Simulator3D::finishBuild(const SimParams& params) {
         double r = params.grids.empty() ? 1.0 : params.grids[0].hole_radius_mm;
         area = PI * (r * 1e-3) * (r * 1e-3);
     }
+    if (params.injectBox)
+        area = ((params.injectX1 - params.injectX0) * 1e-3) *
+               ((params.injectY1 - params.injectY0) * 1e-3);
     double v_bohm = std::sqrt(Q_E * params.electronTemp_eV / M_XE);
     double I_ion = Q_E * 0.61 * params.plasmaDensity * v_bohm * area;
     double targetIonsPerStep = 500.0;

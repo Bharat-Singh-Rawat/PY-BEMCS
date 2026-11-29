@@ -1,6 +1,9 @@
 #include "gui/MainWindow.h"
 #include "gui/MeshingDialog.h"
 #include "gui/GeometryImportDialog.h"
+#include "gui/AboutDialog.h"
+#include <QToolButton>
+#include "geometry/CadDomain.h"
 
 #include <QHBoxLayout>
 #include <QMenuBar>
@@ -13,6 +16,8 @@
 #include <QOpenGLWidget>
 #include <QAction>
 #include <QTime>
+#include <QMutexLocker>
+#include <map>
 #include <fstream>
 #include <cmath>
 #include "core/Constants.h"
@@ -90,9 +95,12 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
                 thermalView_->setCutAxis(axis);
             });
 
-    // ── Simulation timer ───────────────────────────────────────────────
-    simTimer_ = new QTimer(this);
-    connect(simTimer_, &QTimer::timeout, this, &MainWindow::onSimStep);
+    // ── Simulation worker thread ───────────────────────────────────────
+    simThread_ = new SimulationThread(simulator_, this);
+    connect(simThread_, &SimulationThread::batchFinished,
+            this, &MainWindow::onBatchFinished);
+    connect(simThread_, &SimulationThread::simulationError,
+            this, &MainWindow::onSimulationError);
 
     setupMenuBar();
     createStatusBar();
@@ -100,6 +108,15 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     setupContourDocks();
 
     logMessage("PYBEMCS-3D initialized. Ready.");
+}
+
+MainWindow::~MainWindow() {
+    simThread_->stopAndWait();
+}
+
+void MainWindow::stopSimulation() {
+    simThread_->stopAndWait();
+    controlPanel_->setRunning(false);
 }
 
 void MainWindow::setupMenuBar() {
@@ -154,20 +171,26 @@ void MainWindow::setupMenuBar() {
     viewMenu->addAction("Show Erosion Map", [this]() { erosionDock_->show(); });
 
     auto helpMenu = menubar->addMenu("&Help");
-    helpMenu->addAction("About PYBEMCS-3D", [this]() {
-        QMessageBox::about(this, "About PYBEMCS-3D",
-            "PYBEMCS-3D v1.0\n\n"
-            "3D Particle-In-Cell simulation for\n"
-            "beam extraction & sputtering/erosion physics.\n\n"
-            "Developed by Dr. Bharat Singh Rawat.\n\n"
-            "Features:\n"
-            "- Full 3D PIC solver with Boris pusher\n"
-            "- Conjugate Gradient Poisson solver\n"
-            "- CEX collisions & sputtering model\n"
-            "- STEP file geometry import (OpenCASCADE)\n"
-            "- VTK-based 3D visualization\n"
-            "- OpenMP parallel acceleration");
+    helpMenu->addAction("About PYBEMCS-3D…", this, [this]() {
+        AboutDialog(this).exec();
     });
+
+    // PY-BEMCS logo in the menu bar's right corner; click for About
+    auto* logoBtn = new QToolButton(menubar);
+    const QPixmap logo = pybemcsLogo();
+    if (!logo.isNull()) {
+        const int h = std::max(18, menubar->sizeHint().height() - 6);
+        logoBtn->setIcon(QIcon(logo.scaledToHeight(h * 2, Qt::SmoothTransformation)));
+        logoBtn->setIconSize(QSize(h * logo.width() / logo.height(), h));
+    }
+    logoBtn->setText("PY-BEMCS");
+    logoBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    logoBtn->setAutoRaise(true);
+    logoBtn->setCursor(Qt::PointingHandCursor);
+    logoBtn->setToolTip("About PYBEMCS-3D");
+    logoBtn->setStyleSheet("QToolButton { font-weight: 600; padding: 1px 6px; }");
+    connect(logoBtn, &QToolButton::clicked, this, [this]() { AboutDialog(this).exec(); });
+    menubar->setCornerWidget(logoBtn, Qt::TopRightCorner);
 }
 
 void MainWindow::createStatusBar() {
@@ -236,27 +259,19 @@ void MainWindow::logMessage(const QString& msg) {
 }
 
 void MainWindow::onBuildDomain() {
-    currentParams_ = controlPanel_->getParams();
+    stopSimulation();
+    currentParams_ = paramsFromPanel();
 
     logMessage("Building 3D domain...");
     statusBar()->showMessage("Building 3D domain...");
     QApplication::processEvents();
 
     if (!importedGeometry_.empty()) {
-        // Build from imported STEP geometry
-        bool ok = meshGen_.generateFromSurface(importedGeometry_, meshSettings_,
-                                                simulator_.getGrid(), currentParams_);
-        if (!ok) {
-            QMessageBox::warning(this, "Mesh Error",
-                QString::fromStdString(meshGen_.getError()));
-            statusBar()->showMessage("Mesh generation failed.");
-            return;
-        }
-        // Still need to solve fields
-        PoissonSolver3D poisson;
-        poisson.solveWithBoltzmann(simulator_.getGrid(), currentParams_, 30, 500);
+        if (!buildDomainFromImport()) return;
     } else {
         // Build from built-in grid parameters
+        cadDomainActive_ = false;
+        currentParams_ = paramsFromPanel();
         simulator_.buildDomain(currentParams_);
     }
 
@@ -283,81 +298,191 @@ void MainWindow::onBuildDomain() {
     logMessage(msg);
 }
 
+SimParams MainWindow::paramsFromPanel() const {
+    SimParams p = controlPanel_->getParams();
+    if (cadDomainActive_) {
+        const SimParams& g = cadGeometry_;
+        p.Lx = g.Lx; p.Ly = g.Ly; p.Lz = g.Lz;
+        p.dx = g.dx; p.dy = g.dy; p.dz = g.dz;
+        p.firstGridZ_mm = g.firstGridZ_mm;
+        p.grids = g.grids;
+        p.injectFullCrossSection = g.injectFullCrossSection;
+        p.injectBox = g.injectBox;
+        p.injectX0 = g.injectX0; p.injectX1 = g.injectX1;
+        p.injectY0 = g.injectY0; p.injectY1 = g.injectY1;
+    }
+    return p;
+}
+
+bool MainWindow::buildDomainFromImport() {
+    SimParams p = controlPanel_->getParams();
+    if (p.dimScaleFactor != 1.0) {
+        QMessageBox::warning(this, "CAD Import",
+            "Dimensional scaling is not supported for imported geometry.\n"
+            "Set the scale factor to 1 (physical size) and build again.");
+        statusBar()->showMessage("Build cancelled.");
+        return false;
+    }
+
+    CadDomainOptions opt;
+    opt.bodyVoltage = importedBodyVoltages_;
+    for (const auto& w : importedWarnings_) logMessage("Warning: " + w);
+    opt.hasEmitter = importedHasEmitter_;
+    opt.emitLo = importedEmitLo_;
+    opt.emitHi = importedEmitHi_;
+    opt.cellSize_mm = meshSettings_.autoSize ? 0.0 : meshSettings_.cellSize_mm;
+    opt.maxCells = meshSettings_.maxCells;
+    if (importedSection_) {
+        opt.useBox = true;
+        opt.boxX0 = importedBox_[0]; opt.boxX1 = importedBox_[1];
+        opt.boxY0 = importedBox_[2]; opt.boxY1 = importedBox_[3];
+    }
+
+    CadDomain dom;
+    std::string err;
+    if (!buildCadDomain(importedGeometry_, opt, p, dom, err)) {
+        QMessageBox::warning(this, "CAD Import", QString::fromStdString(err));
+        statusBar()->showMessage("Build from CAD failed.");
+        logMessage("Build from CAD failed: " + QString::fromStdString(err));
+        return false;
+    }
+
+    simulator_.buildDomainFromMasks(p, dom.masks, dom.voltages);
+    currentParams_ = p;
+    cadGeometry_ = p;
+    cadDomainActive_ = true;
+
+    if (dom.mirroredZ)
+        logMessage("Emitter is downstream of the electrodes: geometry mirrored in z "
+                   "so the beam travels along +z.");
+    if (dom.emitterSetsUpstream)
+        logMessage(QString("Plasma starts at the emitter, %1 mm upstream of the first electrode.")
+                       .arg(p.firstGridZ_mm, 0, 'f', 3));
+    if (dom.emitterLimitsInjection)
+        logMessage(QString("Ions injected over the emitter footprint: x %1..%2, y %3..%4 mm.")
+                       .arg(p.injectX0, 0, 'f', 3).arg(p.injectX1, 0, 'f', 3)
+                       .arg(p.injectY0, 0, 'f', 3).arg(p.injectY1, 0, 'f', 3));
+    double z = p.firstGridZ_mm;
+    for (size_t k = 0; k < dom.voltages.size(); k++) {
+        QStringList ids;
+        for (int b : dom.bodies[k]) ids << QString::number(b);
+        logMessage(QString("  electrode %1: body %2, z = %3 mm, %4 mm thick, %5 V")
+            .arg(k).arg(ids.join("+"))
+            .arg(z, 0, 'f', 3)
+            .arg(p.grids[k].thickness_mm, 0, 'f', 3)
+            .arg(dom.voltages[k], 0, 'f', 0));
+        z += p.grids[k].thickness_mm + p.grids[k].gap_mm;
+    }
+    if (dom.skippedBodies > 0)
+        logMessage(QString("%1 solid(s) without a voltage were left out of the domain.")
+                       .arg(dom.skippedBodies));
+    return true;
+}
+
 void MainWindow::onStartStop(bool running) {
     if (running) {
         if (simulator_.getGrid().totalCells == 0) {
+            controlPanel_->setRunning(false);
             QMessageBox::warning(this, "No Domain",
                                   "Build the domain first!");
             return;
         }
-        currentParams_ = controlPanel_->getParams();
-        simTimer_->start(0); // As fast as possible, batched steps below
+        currentParams_ = paramsFromPanel();
+        simThread_->setParams(currentParams_, controlPanel_->stepsPerFrame());
+        simThread_->start();
         statusBar()->showMessage("Simulation running...");
         logMessage("Simulation started.");
     } else {
-        simTimer_->stop();
-        statusBar()->showMessage("Simulation paused.");
+        simThread_->stopAndWait();
+        statusBar()->showMessage(
+            QString("Simulation paused at step %1.").arg(simulator_.getIteration()));
         logMessage("Simulation paused.");
     }
 }
 
-void MainWindow::onSimStep() {
-    currentParams_ = controlPanel_->getParams();
+void MainWindow::onSimulationError(const QString& message) {
+    stopSimulation();
+    statusBar()->showMessage("Simulation stopped: " + message);
+    logMessage("ERROR: " + message);
+    QMessageBox::critical(this, "Simulation Error", message);
+}
 
-    // Batch multiple physics steps per render frame to reduce GUI lag
-    int stepsPerFrame = controlPanel_->stepsPerFrame();
-    for (int batch = 0; batch < stepsPerFrame; batch++) {
-        simulator_.step(currentParams_);
+void MainWindow::onBatchFinished(double stepsPerSecond) {
+    // Runs on the GUI thread. The worker is waiting for frameRendered(),
+    // so the simulator is not being stepped while we draw from it.
+    {
+        QMutexLocker lock(&simThread_->simMutex());
+        refreshViews();
+        if (simThread_->isRunning()) {
+            statusBar()->showMessage(
+                QString("Simulation running...  step %1  |  %2 steps/s")
+                    .arg(simulator_.getIteration())
+                    .arg(stepsPerSecond, 0, 'f', stepsPerSecond < 10 ? 2 : 1));
+        }
     }
 
-    // Update visualization every render call
-    {
-        view3D_->updateFromSimulator(simulator_, currentParams_);
+    // Pick up any parameter edits for the next batch, then release the worker.
+    currentParams_ = paramsFromPanel();
+    simThread_->setParams(currentParams_, controlPanel_->stepsPerFrame());
+    simThread_->frameRendered();
+}
 
-        double div = simulator_.getBeamDivergence(currentParams_);
-        double saddle = simulator_.getSaddlePointPotential(currentParams_);
-        double meanE = simulator_.getMeanIonEnergy();
+void MainWindow::refreshViews() {
+    view3D_->updateFromSimulator(simulator_, currentParams_);
 
-        controlPanel_->updateDiagnostics(
-            simulator_.getIteration(),
-            simulator_.getIonCount(),
-            simulator_.getElectronCount(),
-            div, saddle, meanE,
-            simulator_.getGrid().gridTemps);
+    double div = simulator_.getBeamDivergence(currentParams_);
+    double saddle = simulator_.getSaddlePointPotential(currentParams_);
+    double meanE = simulator_.getMeanIonEnergy();
 
-        // Update contour map views
-        sputterView_->updateFromSimulator(simulator_, currentParams_);
-        thermalView_->updateFromSimulator(simulator_, currentParams_);
+    controlPanel_->updateDiagnostics(
+        simulator_.getIteration(),
+        simulator_.getIonCount(),
+        simulator_.getElectronCount(),
+        div, saddle, meanE,
+        simulator_.getGrid().gridTemps);
 
-        // Refresh 2D erosion depth map
-        auto eMap = simulator_.getErosionMap(currentParams_);
-        erosionMap_->setData(eMap.depth_um, eMap.inAccel,
-                             eMap.nx, eMap.ny,
-                             eMap.Lx_mm, eMap.Ly_mm,
-                             eMap.maxDepth_um);
+    // Update contour map views
+    sputterView_->updateFromSimulator(simulator_, currentParams_);
+    thermalView_->updateFromSimulator(simulator_, currentParams_);
 
-        // Capture GIF frame every render — sim view + erosion map evolve together
-        if (gifRecording_) {
-            captureGifFrame();
-            captureErosionGifFrame();
-        }
+    // Refresh 2D erosion depth map
+    auto eMap = simulator_.getErosionMap(currentParams_);
+    erosionMap_->setData(eMap.depth_um, eMap.inAccel,
+                         eMap.nx, eMap.ny,
+                         eMap.Lx_mm, eMap.Ly_mm,
+                         eMap.maxDepth_um);
 
-        // Log diagnostics every 100 iterations
-        if (simulator_.getIteration() % 100 == 0) {
-            logMessage(QString("Step %1: %2 ions, %3 electrons, div=%4 deg, E=%5 eV")
-                .arg(simulator_.getIteration())
-                .arg(simulator_.getIonCount())
-                .arg(simulator_.getElectronCount())
-                .arg(div, 0, 'f', 2)
-                .arg(meanE, 0, 'f', 1));
-        }
+    // Capture GIF frame every render — sim view + erosion map evolve together
+    if (gifRecording_) {
+        captureGifFrame();
+        captureErosionGifFrame();
+    }
+
+    // Log diagnostics roughly every 100 iterations (batches may skip the
+    // exact multiple, so log when a 100-step boundary was crossed)
+    static int lastLogged = -1;
+    int it = simulator_.getIteration();
+    if (it / 100 != lastLogged / 100 && it >= 100) {
+        lastLogged = it;
+        logMessage(QString("Step %1: %2 ions, %3 electrons, div=%4 deg, E=%5 eV")
+            .arg(it)
+            .arg(simulator_.getIonCount())
+            .arg(simulator_.getElectronCount())
+            .arg(div, 0, 'f', 2)
+            .arg(meanE, 0, 'f', 1));
     }
 }
 
 void MainWindow::onImportGeometry() {
     GeometryImportDialog dialog(this);
     if (dialog.exec() == QDialog::Accepted && dialog.hasValidMesh()) {
+        stopSimulation();
         importedGeometry_ = dialog.getMesh();
+        importedWarnings_.clear();
+        importedBodyVoltages_ = dialog.getBodyVoltages(&importedWarnings_);
+        importedHasEmitter_ = dialog.getEmitterBox(importedEmitLo_, importedEmitHi_);
+        importedSection_ = dialog.getSectionBox(importedBox_[0], importedBox_[1],
+                                                importedBox_[2], importedBox_[3]);
         statusBar()->showMessage(
             QString("Geometry imported: %1 vertices, %2 triangles. "
                     "Click BUILD DOMAIN to apply.")
@@ -370,8 +495,10 @@ void MainWindow::onMeshSettings() {
     MeshingDialog dialog(meshSettings_, this);
 
     // Show current stats if we have a grid
-    if (simulator_.getGrid().totalCells > 0) {
-        dialog.showStats(meshGen_.getStats(simulator_.getGrid()));
+    {
+        QMutexLocker lock(&simThread_->simMutex());
+        if (simulator_.getGrid().totalCells > 0)
+            dialog.showStats(meshGen_.getStats(simulator_.getGrid()));
     }
 
     if (dialog.exec() == QDialog::Accepted) {
@@ -381,9 +508,13 @@ void MainWindow::onMeshSettings() {
 }
 
 void MainWindow::onReset() {
-    simTimer_->stop();
+    stopSimulation();
     simulator_.reset();
     importedGeometry_.clear();
+    importedBodyVoltages_.clear();
+    importedWarnings_.clear();
+    importedHasEmitter_ = false;
+    cadDomainActive_ = false;
     view3D_->markGeometryDirty();
     view3D_->updateFromSimulator(simulator_, currentParams_);
     controlPanel_->updateDiagnostics(0, 0, 0, 0, 0, 0, {});
@@ -403,6 +534,10 @@ void MainWindow::onExportData() {
         QMessageBox::warning(this, "Export Error", "Could not open file for writing.");
         return;
     }
+
+    // Snapshot under the simulation lock so a running sim can't change the
+    // particle arrays mid-write (waits at most one step).
+    QMutexLocker lock(&simThread_->simMutex());
 
     file << "type,x_mm,y_mm,z_mm,vx_m/s,vy_m/s,vz_m/s,energy_eV\n";
 
@@ -582,7 +717,7 @@ void MainWindow::captureErosionGifFrame() {
 
 void MainWindow::runDemoAndScreenshot(const QString& path, int steps) {
     onBuildDomain();
-    currentParams_ = controlPanel_->getParams();
+    currentParams_ = paramsFromPanel();
     for (int i = 0; i < steps; i++) simulator_.step(currentParams_);
     for (auto* v : {view3D_, sputterView_, thermalView_})
         v->updateFromSimulator(simulator_, currentParams_);

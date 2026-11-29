@@ -61,10 +61,11 @@ The same two runs as a cut through the beam axis, showing the potential:
 
 ### Geometry & Meshing
 - **STEP File Import** — Load CAD geometry via OpenCASCADE with configurable tessellation quality
-- **Interactive 3D Face/Body Picking** — Embedded VTK preview in the import dialog lets you click directly on faces or bodies in the 3D view to select them, with bidirectional sync to the assignment tree
-- **Face / Body Selection Mode** — Toggle between Face mode (individual CAD surfaces) and Body mode (entire solids) for faster bulk assignment of voltages or particle sources
+- **Click to Select Bodies, Faces or Edges** — In the import dialog's 3D preview, click a solid, a CAD face or a CAD edge (e.g. an aperture rim) to select it; Ctrl/Shift+click adds to the selection and dragging still rotates the view. The list beside the preview stays in sync
+- **Potentials and Emitters from CAD** — Give the selection a fixed potential (electrode) or mark it as the particle emitter; the domain is then built from the picked electrodes, as in the command-line ORIS example
+- **Section Import** — Import only a box of a large grid set (with optional rotation to line the hole lattice up with the box), so a plate with thousands of holes meshes in seconds
 - **Cut Plane Preview** — Clip the 3D preview along XZ, XY, or YZ planes to reveal and select internal/hidden faces
-- **Per-Face Color Coding** — Each CAD face is rendered with a distinct color; selected faces highlight in yellow while others dim for clear visual feedback
+- **Assignment Colors** — Selection in yellow, positive potentials orange, negative blue, emitters purple
 - **Automatic Voxelization** — Converts imported surface meshes to structured PIC grids
 - **Built-in Multi-Aperture Grids** — Parametric grid optics with voltage, thickness, gap, radius, and chamfer
 - **Meshing Controls** — Adjustable cell size, auto-sizing, refinement, and domain padding
@@ -311,7 +312,7 @@ The snap injects Ubuntu 20.04's glibc into the shell, which is binary-incompatib
 2. **Configure grid optics** in the left panel (voltages, aperture sizes, etc.)
 3. **Set plasma parameters** (density, temperature, neutral density)
 4. Click **BUILD DOMAIN** to generate the 3D mesh and initial field solve — this also computes the correct macro-particle weight for injection
-5. Click **START SIMULATION** to begin the PIC loop
+5. Click **START SIMULATION** to begin the PIC loop. The physics runs on a background thread, so the window stays responsive: rotate, zoom and switch tabs while it runs. The status bar shows the step and steps/s; **Pause** takes effect within one step
 6. Use **View Controls** to rotate, slice, and toggle field/particle display
 
 ### Tuning Beam Visibility
@@ -327,15 +328,16 @@ Two controls under **4. 3D DOMAIN** let you trade physical accuracy for faster v
 
 ### Importing CAD Geometry
 
-1. Click **Import STEP Geometry...** or go to File > Import STEP
-2. Browse to your `.step` or `.stp` file
-3. Set the input units and tessellation quality
-4. Click **Import & Preview** — the 3D preview shows all CAD faces in distinct colors
-5. **Select faces visually**: Click on any face in the 3D preview to select it. The clicked face highlights in yellow and the corresponding tree row is selected automatically
-6. **Use Body mode** (dropdown above the tree) to select entire solids at once — clicking any face on a body selects all its faces
-7. **Enable Cut Plane** (checkbox above the 3D view) to clip the model and reveal internal faces. Choose the cut axis (XZ, XY, or YZ) to expose hidden geometry
-8. Assign boundary voltages or particle source definitions to selected faces/bodies using the **Set Voltage** and **Set as Particle Source** buttons
-9. Click **Apply to Simulation**, then **BUILD DOMAIN**
+1. Click **Import STEP Geometry…** or go to File > Import STEP, and browse to your `.step` / `.stp` file
+2. Set the input units and tessellation quality
+3. For a large grid set, tick **Import a section only** and give the section box (x, y), the beam-axis range (z, leaves out chambers, magnets etc.) and, if needed, a rotation about the beam axis so the hole lattice lines up with the box. Put the box's x/y faces on mirror planes of the lattice: the domain's side walls are symmetry planes, so the section stands for the whole array
+4. Click **Import & Preview**
+5. Choose what to pick with **Select: Body / Face / Edge**, then click in the 3D view (Ctrl/Shift+click to add, drag to rotate). **Cut Plane** clips the model to reach inner faces
+6. **Set Potential…** makes the selection an electrode. A conductor is one equipotential, so a potential set on a face or edge applies to its whole solid; solids without a potential are left out of the domain
+7. **Set as Emitter** marks the particle source. It sets the beam direction (the geometry is mirrored if the emitter is downstream), starts the plasma at the emitter if it lies upstream of the first electrode, and injects ions only over its x/y footprint. For example, pick one aperture rim to extract through that hole only. Without an emitter, ions enter over the whole upstream face
+8. Click **Apply to Simulation**, then **BUILD DOMAIN**. The log lists each electrode (bodies, z position, thickness, voltage)
+
+The electrodes are stacked along z (the beam axis) as in the command-line example; the cell size comes from **Mesh > Meshing Options** (auto: about 100 cells across the smallest extent). With the ORIS section below, the GUI path builds the same domain as the command-line example node for node and gives the same divergence (18.9°) and minimum axis potential (−260 V).
 
 ### CAD Import Example: ORIS Ion Source (command line)
 
@@ -368,7 +370,7 @@ python tools/render_frames_vtk.py frames/ png/ --orbit 150
 
 Import plus initial field solve takes about a minute on 16 threads. The STEP file itself is not in the repository.
 
-> The GUI's **Import STEP Geometry…** dialog does not yet pass its per-face voltages to the solver. Use the command-line example for CAD-driven simulations until that is connected.
+The same section can be set up in the GUI: section box x 38.546–44.546, y −142.769 to −132.377, z −160 to −154, rotate −15° about (41.546, −137.573), then set the screen plate to 1650 V and the accel plate to −350 V.
 
 ### Meshing Options
 
@@ -402,10 +404,14 @@ Cpp3D/
     │   └── Simulator3D.h/cpp   # Simulation loop orchestrator
     ├── geometry/               # CAD import & meshing
     │   ├── Mesh3D.h/cpp        # Surface/volume mesh data structures
-    │   ├── STEPImporter.h/cpp  # OpenCASCADE STEP reader
+    │   ├── STEPImporter.h/cpp  # OpenCASCADE STEP reader (faces, bodies, edges)
+    │   ├── Voxelizer.h/cpp     # Scanline voxelizer, one mask per body
+    │   ├── CadDomain.h/cpp     # Picked electrodes/emitter -> PIC domain
     │   └── MeshGenerator.h/cpp # Voxelization & grid generation
     └── gui/                    # Qt6 user interface
         ├── MainWindow.h/cpp    # Main application window
+        ├── SimulationThread.h/cpp # Runs the physics off the GUI thread
+        ├── AboutDialog.h/cpp   # About: credits, license, citation
         ├── SimulationView3D.h/cpp # VTK 3D visualization widget
         ├── ControlPanel.h/cpp  # Parameter sidebar & diagnostics
         ├── MeshingDialog.h/cpp # Mesh settings dialog
@@ -484,6 +490,7 @@ Beamlet divergence vs perveance is compared with the tabulated two-grid xenon da
 - `plumeElectrons` (default on): a Boltzmann electron fluid downstream of the last grid, n = n∞ exp((V − V∞)/Te∞). By default n∞ is set every step to the mean beam-ion density near the downstream boundary, so the plume is quasi-neutral as it is with a neutralizer.
 - `plumeFloating` (use with `downstreamNeumann`): n∞ and V∞ are set every step by **global charge balance**. The total Boltzmann electron charge downstream of the last grid equals the total ion charge there, so the beam is fully compensated and the plume potential floats self-consistently. This models a neutralizer when nothing else pins the plume potential (an isolated beamlet with an open downstream face). Without it, an unneutralized beam charges the drift region up and spreads.
 - `injectFullCrossSection`: inject source ions over the whole upstream face, rather than only inside the screen aperture. The extracted current is then set by the sheath and the screen grid. The benchmark uses this.
+- `injectBox` (`injectX0..X1`, `injectY0..Y1`): inject over a rectangle of the upstream face only, e.g. an emitter picked in the import dialog. The macro weight is computed from this area.
 - `Simulator3D::getElectrodeIonCurrent()`: ion current that struck each electrode in the last step (impingement diagnostic).
 - `Simulator3D::buildDomainFromMasks()`: build a domain from voxelized electrodes with given voltages, for imported CAD geometry.
 
@@ -514,6 +521,7 @@ ctest --test-dir build-tests --output-on-failure   # or ./build-tests/bemcs_test
 | Domain from masks | identical to the built-in geometry path |
 | Voxelizer | grid-aligned box exact (no edge/vertex streaks); sphere volume within 2% |
 | Floating plume | downstream potential stays between accel grid and source plasma |
+| CAD import | electrodes ordered along the beam, gaps/thicknesses exact, emitter sets upstream length and injection box, bad inputs rejected |
 
 ---
 

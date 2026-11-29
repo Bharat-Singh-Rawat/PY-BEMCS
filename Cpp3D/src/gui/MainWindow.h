@@ -7,11 +7,15 @@
 #include "gui/ErosionMapWidget.h"
 
 #include "gui/GifWriter.h"
+#include "gui/SimulationThread.h"
 
 #include <QMainWindow>
 #include <QTimer>
 #include <QTextEdit>
 #include <QDockWidget>
+#include <QMap>
+#include <QStringList>
+#include <map>
 #include <memory>
 
 namespace BEMCS {
@@ -27,7 +31,7 @@ class MainWindow : public QMainWindow {
 
 public:
     explicit MainWindow(QWidget* parent = nullptr);
-    ~MainWindow() = default;
+    ~MainWindow() override;
 
     // Build the default domain, run `steps` steps and save a screenshot of
     // the window (used for documentation: PYBEMCS3D --screenshot file.png).
@@ -42,7 +46,8 @@ private slots:
     void onExportData();
     void onToggleGifRecording();
     void onSaveGif();
-    void onSimStep();
+    void onBatchFinished(double stepsPerSecond);
+    void onSimulationError(const QString& message);
 
 private:
     void setupMenuBar();
@@ -52,6 +57,12 @@ private:
     void captureGifFrame();
     void captureErosionGifFrame();
     void logMessage(const QString& msg);
+    void stopSimulation();          // stop the worker and reset the button
+    void refreshViews();            // draw everything from the simulator
+    // Panel parameters, with the geometry replaced by the CAD domain's
+    // when the domain was built from an imported STEP file.
+    SimParams paramsFromPanel() const;
+    bool buildDomainFromImport();
 
     // Core simulation
     Simulator3D simulator_;
@@ -59,13 +70,21 @@ private:
     MeshGenerator meshGen_;
     MeshGenerator::MeshSettings meshSettings_;
 
-    // Imported geometry
+    // Imported geometry and its electrode assignments from the dialog
     SurfaceMesh importedGeometry_;
+    std::map<int, double> importedBodyVoltages_;   // CAD bodyId -> V
+    QStringList importedWarnings_;
+    bool importedHasEmitter_ = false;
+    Vec3 importedEmitLo_, importedEmitHi_;
+    bool importedSection_ = false;             // section box below is valid
+    double importedBox_[4] = {0, 0, 0, 0};
+    bool cadDomainActive_ = false;             // current domain came from CAD
+    SimParams cadGeometry_;                    // its geometry fields
 
     // GUI components
     SimulationView3D* view3D_;
     ControlPanel* controlPanel_;
-    QTimer* simTimer_;
+    SimulationThread* simThread_;
 
     // GIF recording
     GifWriter gifWriter_;          // main 3D view

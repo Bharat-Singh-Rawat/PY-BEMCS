@@ -326,6 +326,6 @@ This project is licensed under the **Creative Commons Attribution-NonCommercial 
   year         = {2026},
   publisher    = {GitHub},
   journal      = {GitHub repository},
-  howpublished = {\url{https://github.com/nickmagrin-pixel/PY-BEMCS}},
+  howpublished = {\url{https://github.com/Bharat-Singh-Rawat/PY-BEMCS}},
 }
 ```
