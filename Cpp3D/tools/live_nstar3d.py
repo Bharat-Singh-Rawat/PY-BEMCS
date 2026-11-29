@@ -22,6 +22,8 @@ from vtk.util import numpy_support as ns
 
 RUN = sys.argv[1]
 SHOT = sys.argv[sys.argv.index("--shot") + 1] if "--shot" in sys.argv else None
+# Sputter-yield scale applied to the display (e.g. 0.513 from calibrate_nstar)
+YSCALE = float(sys.argv[sys.argv.index("--yscale") + 1]) if "--yscale" in sys.argv else 1.0
 SNAP = os.path.join(RUN, "snap.bin")
 
 # NSTAR geometry (must match benchmarks/nstar_erosion.cpp)
@@ -156,9 +158,9 @@ title = vtk.vtkTextActor(); title.GetTextProperty().SetFontSize(18)
 title.GetTextProperty().SetColor(0.95, 0.95, 0.95); title.SetPosition(15, 15)
 ren.AddViewProp(title)
 legend = vtk.vtkTextActor()
-legend.SetInput("blue: beam ions    orange: charge-exchange (CEX) ions    "
-                "colour on accel face: erosion rate since warm-up\n"
-                "drag = rotate, scroll = zoom, shift-drag = pan, r = reset view")
+legend.SetInput("colour on accel face: erosion rate since warm-up    blue: beam ions    orange: CEX ions\n"
+                "c = show/hide CEX ions   b = show/hide beam ions   v = face / side view   "
+                "drag = rotate, scroll = zoom, r = reset view")
 legend.GetTextProperty().SetFontSize(13); legend.GetTextProperty().SetColor(0.8, 0.82, 0.86)
 legend.SetPosition(15, 45)
 ren.AddViewProp(legend)
@@ -176,7 +178,8 @@ win.AddRenderer(ren_chart)       # same layer: clears its viewport to the panel 
 
 TXT, MUTED_T, GRIDC = (0.92, 0.93, 0.95), (0.62, 0.65, 0.72), (0.22, 0.24, 0.30)
 chart = vtk.vtkChartXY()
-chart.SetTitle("Accel grid B-B profile, projected to 8,200 h")
+chart.SetTitle("Accel grid B-B profile, projected to 8,200 h" +
+               (f"  (yield x{YSCALE:g})" if YSCALE != 1.0 else ""))
 tp = chart.GetTitleProperties(); tp.SetColor(*TXT); tp.SetFontSize(15); tp.SetBold(True)
 for ax_id, lo, hi, label in ((vtk.vtkAxis.LEFT, 0, 560, "height above upstream face (\u00b5m)"),
                              (vtk.vtkAxis.BOTTOM, 0, Ly, "hole  |  pit  |  groove  |  pit  |  hole   (mm)")):
@@ -248,7 +251,7 @@ def update_profile(s):
     ny, nx = D.shape
     ix = int(round(0.5 * Lx / s["dx"]))
     iyc = int(round(0.5 * Ly / s["dx"]))
-    col = D[:, ix] / s["tavg"] * 3.6e6 if s["tavg"] > 0 else np.zeros(ny)   # um/khr
+    col = YSCALE * D[:, ix] / s["tavg"] * 3.6e6 if s["tavg"] > 0 else np.zeros(ny)   # um/khr
     # Path: centre hole (iy = iyc) down to the groove (iy = 0) and back up
     path = np.concatenate([col[iyc::-1], col[1:iyc + 1]])
     sv = np.arange(path.size) * s["dx"]
@@ -265,6 +268,7 @@ def update_profile(s):
 
 
 trail_actors = deque()
+show = {"cex": False, "beam": True, "view": "face"}   # CEX ions hidden by default
 state = {"step": -1}
 
 
@@ -295,7 +299,8 @@ def refresh(*_):
     beam, cex = P[P[:, 4] < 0.5], P[P[:, 4] > 0.5]
     if len(beam) > 60000:
         beam = beam[np.random.default_rng(0).choice(len(beam), 60000, replace=False)]
-    new = [points_actor(beam, (0.35, 0.6, 1.0), 2.0, 0.55), points_actor(cex, (1.0, 0.55, 0.1), 5.0, 1.0)]
+    new = [points_actor(beam, (0.35, 0.6, 1.0), 1.6, 0.3), points_actor(cex, (1.0, 0.55, 0.1), 5.0, 1.0)]
+    new[0].SetVisibility(show["beam"]); new[1].SetVisibility(show["cex"])
     for a in new:
         ren.AddActor(a)
     trail_actors.append(new)
@@ -304,14 +309,20 @@ def refresh(*_):
             ren.RemoveActor(a)
     for k, pair in enumerate(trail_actors):
         fade = 0.25 + 0.75 * (k + 1) / len(trail_actors)
-        pair[0].GetProperty().SetOpacity(0.55 * fade)
+        pair[0].GetProperty().SetOpacity(0.3 * fade)
         pair[1].GetProperty().SetOpacity(fade)
 
     # Damage rate texture on the accel downstream face
     if s["tavg"] > 0:
-        F = mirror2(s["D"] / s["tavg"] * 3.6e6)        # um/khr
+        R = YSCALE * s["D"] / s["tavg"] * 3.6e6         # um/khr
+        R = 0.25 * (R + R[:, ::-1] + R[::-1, :] + R[::-1, ::-1])   # cell mirror symmetry
+        # 3x3 mean (as in the calibration) so single-hit cells don't set the scale
+        Rp = np.pad(R, 1, mode="edge")
+        R = sum(Rp[1 + a:1 + a + R.shape[0], 1 + b:1 + b + R.shape[1]]
+                for a in (-1, 0, 1) for b in (-1, 0, 1)) / 9.0
+        F = mirror2(R)
         pos = F[F > 0]
-        vmax = float(np.percentile(pos, 99)) if pos.size > 10 else 1.0
+        vmax = float(np.percentile(pos, 95)) if pos.size > 10 else 1.0
     else:
         F = mirror2(np.zeros_like(s["D"])); vmax = 1.0
     ny2, nx2 = F.shape
@@ -326,6 +337,11 @@ def refresh(*_):
     for cx, cy in centres:
         dmin = np.minimum(dmin, np.hypot(X - cx, Y - cy))
     keep = (dmin > RA_OUT) & (Y >= Ly)
+    # Colour scale from the web interior: the ring at the hole edge also
+    # collects aperture-wall hits and would otherwise set the range
+    interior = F[(dmin > RA_OUT + 0.08) & (F > 0)]
+    if s["tavg"] > 0 and interior.size > 10:
+        vmax = float(np.percentile(interior, 99))
     q = keep[:-1, :-1] & keep[1:, :-1] & keep[:-1, 1:] & keep[1:, 1:]
     jj, ii = np.nonzero(q)
     idx = lambda j, i: j * nx2 + i
@@ -349,19 +365,40 @@ def refresh(*_):
 
 refresh()
 def reset_camera():
-    # Side view into the cut-away: beam (z) left to right, x up
     cam = ren.GetActiveCamera()
-    zc = (s0["zs0"] + s0["za1"]) / 2 + 1.0
-    cam.SetFocalPoint(Lx, Ly, zc)
-    cam.SetPosition(Lx - 3.0, Ly - 11.0, zc - 2.5)
-    cam.SetViewUp(-1, 0, 0)
+    if show["view"] == "face":
+        # Downstream, looking back at the accel grid's downstream face (the
+        # erosion map), tilted so the kept half (y >= Ly) faces the camera
+        cam.SetFocalPoint(Lx, 1.35 * Ly, s0["za1"])
+        cam.SetPosition(Lx + 1.5, 1.35 * Ly - 4.5, s0["za1"] + 6.5)
+        cam.SetViewUp(0, 1, 0)
+    else:
+        # Side view into the cut-away: beam (z) left to right, x up
+        zc = (s0["zs0"] + s0["za1"]) / 2 + 1.0
+        cam.SetFocalPoint(Lx, Ly, zc)
+        cam.SetPosition(Lx - 3.0, Ly - 11.0, zc - 2.5)
+        cam.SetViewUp(-1, 0, 0)
     cam.SetViewAngle(35)
     ren.ResetCameraClippingRange()
 
 
+def on_key(obj, _):
+    k = obj.GetKeySym()
+    if k == "r":
+        reset_camera()
+    elif k in ("c", "b"):
+        key = "cex" if k == "c" else "beam"
+        show[key] = not show[key]
+        for pair in trail_actors:
+            pair[0 if key == "beam" else 1].SetVisibility(show[key])
+    elif k == "v":
+        show["view"] = "side" if show["view"] == "face" else "face"
+        reset_camera()
+    win.Render()
+
+
 reset_camera()
-iren.AddObserver("KeyPressEvent",
-                 lambda o, e: (reset_camera(), win.Render()) if o.GetKeySym() == "r" else None)
+iren.AddObserver("KeyPressEvent", on_key)
 
 light = vtk.vtkLightKit(); light.SetKeyLightIntensity(0.55); light.AddLightsToRenderer(ren)
 if SHOT:
