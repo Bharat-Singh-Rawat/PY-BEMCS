@@ -42,7 +42,7 @@ void CollisionHandler::processCEX(ParticleArray& ions, const Grid3D& grid,
     // independent thermal velocities (same charge, same expected erosion,
     // k times the samples of the CEX population).
     const int k = std::max(1, params.cexSplit);
-    struct NewIon { double x, y, z, w; };
+    struct NewIon { double x, y, z, w; uint8_t org; };
     std::vector<NewIon> extra;
 
     const size_t n0 = ions.count;
@@ -73,16 +73,17 @@ void CollisionHandler::processCEX(ParticleArray& ions, const Grid3D& grid,
             ions.vy[i] = normal_(rng_) * neutVth;
             ions.vz[i] = normal_(rng_) * neutVth;
             ions.species[i] = Species::CEX_Ion;
+            ions.origin[i] = (pz > zLast) ? 2 : 1;
             if (k > 1) {
                 const double w = ions.weight[i] / k;
                 ions.weight[i] = w;
-                for (int j = 1; j < k; j++) extra.push_back({ions.x[i], ions.y[i], ions.z[i], w});
+                for (int j = 1; j < k; j++) extra.push_back({ions.x[i], ions.y[i], ions.z[i], w, ions.origin[i]});
             }
         }
     }
     for (const auto& e : extra)
         ions.add(e.x, e.y, e.z, normal_(rng_) * neutVth, normal_(rng_) * neutVth,
-                 normal_(rng_) * neutVth, Species::CEX_Ion, e.w);
+                 normal_(rng_) * neutVth, Species::CEX_Ion, e.w, e.org);
 }
 
 void CollisionHandler::emitElectrons(ParticleArray& electrons, int count, int ix, int iy,

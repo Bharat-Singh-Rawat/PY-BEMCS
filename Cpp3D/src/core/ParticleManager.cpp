@@ -246,6 +246,7 @@ ParticleManager::removeDeadParticles(ParticleArray& particles,
             info.hitVz.push_back(particles.vz[i]);
             info.hitSpecies.push_back(particles.species[i]);
             info.hitWeight.push_back(particles.weight[i]);
+            info.hitOrigin.push_back(particles.origin[i]);
         }
     }
 

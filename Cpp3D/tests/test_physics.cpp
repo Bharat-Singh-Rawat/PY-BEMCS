@@ -666,6 +666,9 @@ int main() {
         }
         check(a.count == static_cast<size_t>(N * 8), "N x k particles after splitting", a.count, N * 8);
         check(ncex == N * 8, "all CEX", ncex, N * 8);
+        int norig = 0;
+        for (size_t i = 0; i < a.count; i++) norig += a.origin[i] == 2;
+        check(norig == N * 8, "origin tag 2 (born downstream) on every split ion", norig, N * 8);
         near(wsum / (N * W), 1.0, 1e-12, "total weight conserved");
         // Deposited charge follows the per-particle weights
         ParticleManager pm;
@@ -697,6 +700,8 @@ int main() {
         const double want = SputteringModel::sputterYield(300.0, 1.0, q) * W /
                             (gridMaterial(q.gridMaterial).numberDensity() * std::pow(g2.dx * 1e-3, 3));
         near(gA.damage[id] / want, 1.0, 1e-12, "damage uses the hit weight, not macroWeight");
+        a.alive[0] = 0; a.compact();
+        check(a.origin[0] == 2 && a.count == static_cast<size_t>(N * 8 - 1), "compact keeps origin tags");
     });
 
     std::printf("\n%d checks, %d failures\n", g_checks, g_failures);

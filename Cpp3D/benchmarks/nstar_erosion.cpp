@@ -57,8 +57,11 @@
 //
 // Writes DIR/hits.bin: every ion impact on the accel grid during the
 // averaging phase (float32 x, y, z [mm], E [eV, physical], cos(theta),
-// weight, species), so erosion maps for other yield / angular models can be
+// weight, origin), so erosion maps for other yield / angular models can be
 // computed afterwards with benchmarks/nstar_rehit, without re-running.
+// The last field is the ion's origin: 0 beam, 1 CEX born upstream of the
+// accel exit (gap, apertures), 2 CEX born downstream in the domain,
+// 3 far-plume source.
 // Writes DIR/summary.txt, DIR/rate_map.csv (x, y, erosion rate um/khr,
 // solid flag), DIR/profile_BB.csv and DIR/profile_AA.csv, and
 // DIR/progress.csv (step, beam current, accel current, ...).
@@ -247,7 +250,7 @@ int main(int argc, char** argv) {
         ParticleArray& ions = sim.getIonsMutable();
         for (int j = 0; j < nNew; j++) {
             ions.add(Lx * fu(frng), Ly * fu(frng), za1 + farZ, vth * fn(frng), vth * fn(frng),
-                     -vIn + vth * fn(frng), Species::CEX_Ion, w);
+                     -vIn + vth * fn(frng), Species::CEX_Ion, w, 3);
             farInjected += w;
         }
     };
@@ -340,7 +343,7 @@ int main(int argc, char** argv) {
                                       static_cast<float>(H.hitIz[h] * dx),
                                       static_cast<float>(H.hitEnergies_eV[h] * p.dimScaleFactor),
                                       static_cast<float>(cosT), static_cast<float>(H.hitWeight[h]),
-                                      static_cast<float>(H.hitSpecies[h] == Species::CEX_Ion)};
+                                      static_cast<float>(H.hitOrigin[h])};
                 std::fwrite(rec, 4, 7, hitsFile);
             }
         }

@@ -24,6 +24,10 @@ struct ParticleArray {
     std::vector<double> vx, vy, vz;    // Velocity [m/s]
     std::vector<Species> species;       // Particle type
     std::vector<double>  weight;        // Macro-particle weight
+    // Where the particle was created (diagnostics): 0 injected/primary,
+    // 1 CEX upstream of the last grid's exit (gap, apertures), 2 CEX
+    // downstream in the domain, 3 external source (e.g. far-plume CEX)
+    std::vector<uint8_t> origin;
     std::vector<uint8_t> alive;         // Active flag (uint8_t, not vector<bool>: safe for parallel writes)
     size_t count = 0;                   // Number of active particles
     size_t capacity = 0;
@@ -33,7 +37,7 @@ struct ParticleArray {
     void reserve(size_t n) {
         x.reserve(n); y.reserve(n); z.reserve(n);
         vx.reserve(n); vy.reserve(n); vz.reserve(n);
-        species.reserve(n); weight.reserve(n); alive.reserve(n);
+        species.reserve(n); weight.reserve(n); alive.reserve(n); origin.reserve(n);
     }
 
     void resize(size_t n) {
@@ -41,6 +45,7 @@ struct ParticleArray {
         vx.resize(n, 0.0); vy.resize(n, 0.0); vz.resize(n, 0.0);
         species.resize(n, Species::Ion);
         weight.resize(n, 1.0);
+        origin.resize(n, 0);
         alive.resize(n, 0);  // existing entries preserved, new slots dead
         capacity = n;
     }
@@ -48,7 +53,7 @@ struct ParticleArray {
     // Add a single particle, growing buffer if needed
     size_t add(double px, double py, double pz,
                double pvx, double pvy, double pvz,
-               Species sp, double w) {
+               Species sp, double w, uint8_t org = 0) {
         if (count >= capacity) {
             size_t newCap = std::max(capacity * 2, (size_t)1024);
             resize(newCap);
@@ -58,6 +63,7 @@ struct ParticleArray {
         vx[idx] = pvx; vy[idx] = pvy; vz[idx] = pvz;
         species[idx] = sp;
         weight[idx] = w;
+        origin[idx] = org;
         alive[idx] = 1;
         count++;
         return idx;
@@ -73,6 +79,7 @@ struct ParticleArray {
                     vx[writeIdx] = vx[i]; vy[writeIdx] = vy[i]; vz[writeIdx] = vz[i];
                     species[writeIdx] = species[i];
                     weight[writeIdx] = weight[i];
+                    origin[writeIdx] = origin[i];
                     alive[writeIdx] = 1;
                 }
                 writeIdx++;

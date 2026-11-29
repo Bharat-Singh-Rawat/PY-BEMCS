@@ -54,9 +54,9 @@ The same two runs as a cut through the beam axis, showing the potential:
 - **3D PIC Solver** — Full 3D electrostatic Particle-In-Cell with Boris particle pusher
 - **Poisson Solver** — Jacobi-preconditioned Conjugate Gradient on a symmetric system, with Newton iteration for the Boltzmann electron fluid
 - **Charge Exchange (CEX)** — Miller et al. (2002) cross section for Xe+ on Xe, evaluated at the physical ion energy
-- **Sputtering/Erosion** — Empirical Xe+ on Mo yield; damage counted in sputtered atoms per cell, with dynamic cell removal
+- **Sputtering/Erosion** — analytic yields with incidence angle: Eckstein formula with the Yim (2017, NASA) xenon fits (default), Yamamura–Tawara (1996) for any ion/target, Wei / Yamamura angular factors; Mo, graphite or Ti grids; damage counted in sputtered atoms per cell, with dynamic cell removal
 - **Thermal Model** — implicit (unconditionally stable) 3D heat conduction, radiation from exposed faces, and ion impact heating
-- **Secondary Electron Emission** — constant ion-induced yield (default 0.02 for Xe+ on Mo), cosine emission from the hit surface
+- **Secondary Electron Emission** — ion-induced (measured clean-surface yields or Baragiola), electron-induced (Vaughan), Chung–Everhart emission energies, cosine law
 - **RF Co-Extraction** — Time-varying grid potentials for electron extraction studies
 
 ### Geometry & Meshing
@@ -464,11 +464,16 @@ Standard leapfrog Boris algorithm with full 3D electric and magnetic field suppo
 3. Half E-field acceleration
 4. Position update
 
-### Sputtering Yield (Xe+ → Mo)
-```
-Y(E) = min(1.05×10⁻⁴ · max(E - 30, 0)^1.5, 1.0)
-```
-Each impact removes `Y · macroWeight · accelFactor` atoms. `damage` is the fraction of a cell's atoms removed (n_Mo ≈ 6.45×10²⁸ m⁻³), and a cell is deleted when it reaches **Cell Fail Thresh** (default 1.0 = the whole voxel). The erosion rate no longer depends on the timestep.
+### Sputtering and Secondary Emission
+
+Full equations, constants and sources are in the physics manual, [`docs/PYBEMCS-3D_Physics_Manual.pdf`](../docs/PYBEMCS-3D_Physics_Manual.pdf). In short:
+
+- **Yield vs energy** (`SimParams::sputterYield`): Eckstein formula with Kr–C stopping and the Yim (2017) xenon fits (default, fitted to measured Xe data down to ~15 eV; Mo threshold 14.2 eV); Yamamura–Tawara (1996, any ion/target, Table 1 constants); the original `1.05e-4 (E − 30)^1.5` fit as `Legacy`.
+- **Incidence angle** (`sputterAngular`): Wei form with Yim (2017) xenon fits (default; Mo peaks ×1.9 at 56°), Yamamura (Xe–Mo 30 keV fit), or none. The angle is taken between the impact velocity and the local surface normal (radius-3 estimator; mean error 4.8° on an aperture barrel).
+- **Material** (`gridMaterial`): Mo, graphite or Ti; sets the sputter constants, atom density, electron emission and thermal properties.
+- **Damage**: each hit removes `Y · w · accelFactor` atoms (w = that particle's weight); `damage` is the removed fraction of the cell, and a cell is deleted at **Cell Fail Thresh** (default 1.0).
+- **Secondary electrons** (`seeModel`): ion-induced yield from measured clean-surface data (Hagstrum 1956, Mo) or Baragiola's formula, optional kinetic emission; electron-induced Vaughan model; Chung–Everhart energies (exact inverse CDF, 50 eV cut-off). `Constant` keeps the old 2% yield.
+- **CEX splitting** (`cexSplit`): new CEX ions can be split into k lighter ions (same charge and expected erosion, k× the samples) for erosion statistics.
 
 ### CEX Cross Section (Xe+ + Xe → Xe + Xe+)
 Miller et al., J. Appl. Phys. 91, 984 (2002), with E the lab-frame ion energy in eV:
@@ -485,9 +490,49 @@ Beamlet divergence vs perveance is compared with the tabulated two-grid xenon da
 
 <p align="center"><img src="benchmarks/results/divergence_vs_perveance.png" alt="Divergence vs perveance benchmark" width="640"></p>
 
+### NSTAR Accelerator-Grid Erosion (Pits and Grooves)
+
+<p align="center">
+  <img src="docs/media/nstar_erosion.gif" alt="NSTAR accel grid pits and grooves vs NASA life test" width="860">
+</p>
+
+The downstream face of an ion thruster's accelerator grid erodes in a hexagonal **pits-and-grooves** pattern: charge-exchange (CEX) ions dig deep pits where three holes meet and shallower grooves along the bridges between holes. [`benchmarks/nstar_erosion`](benchmarks/nstar_erosion.cpp) simulates one cell of the NSTAR hole lattice (mirror walls = the whole array) at the TH15 full-power point (1100 V, −180 V, 0.26 mA per hole) and compares with NASA's 8,200 h Life Demonstration Test (LDT) and 30,352 h Extended Life Test (ELT).
+
+**Result (calibrated, centre hole):**
+
+| | NASA LDT (measured) | PYBEMCS-3D | |
+|---|---|---|---|
+| Pit erosion rate | 25.5 µm/khr | 27.5 µm/khr | +8% |
+| Groove (bridge) erosion rate | 5.4 µm/khr | 6.3 µm/khr | +16% |
+| Pit / groove contrast | 4.7× | 4.4× | −7% |
+| Accel impingement current | 0.28% of beam | 0.27% | −4% |
+| Aperture-wall recession | 13.2 µm/khr | 17.6 µm/khr | +33% |
+
+Across the yield models (Eckstein / Yamamura–Tawara) and angular factors (Wei / Yamamura / none) at the calibrated scale, the pit rate spans 20–28 µm/khr and the groove 4.3–6.3 µm/khr.
+
+<p align="center"><img src="docs/media/nstar_erosion_benchmark.png" alt="NSTAR erosion benchmark: 2D map, B-B profile and depth vs time" width="860"></p>
+
+**How it was obtained.** Three inputs are not known well enough from the literature: the neutral density in the grid gap, the return of CEX ions created far downstream (beyond a periodic cell; Farnell's "Region 4"), and the absolute sputter yield at ~190 eV (published Xe→Mo data differ by 2×). Each recorded impact carries the origin of its ion (gap, downstream, far plume), and the CEX ions barely change the fields, so erosion scales linearly with each source. One run therefore gives every combination; [`tools/calibrate_nstar.py`](tools/calibrate_nstar.py) fits the three inputs to the four LDT measurements, with the gap density held above twice the downstream density. Fit: gap density 1.5×10¹⁸ m⁻³, far-plume source equivalent to 3.4 mm of plume, yield × 0.51 (between Doerner's spectroscopic and weight-loss data). A confirmation run with these values reproduced the fit's predictions.
+
+**What it shows.** Without the far-plume CEX ions the erosion is spread almost uniformly over the web (pit/groove ≈ 1.5): the pits are made by CEX ions returning from the far plume and focused onto the triple points, as Farnell (2007) found with ffx.
+
+**Limitations.** The aperture walls erode 33% faster than measured, most likely because the simulated beamlet (0.26 mA, 13% above Farnell's estimate) grazes the wall; the gap density sits on its lower bound for the same reason. Doubly charged ions (17% of the TH15 current) are not modelled. Depth is extrapolated as rate × time (both NASA tests found linear growth); the grid shape is not updated during the run. Images in the papers are copyrighted, so the measured data are redrawn from digitised values ([`benchmarks/data/nstar_reference.json`](benchmarks/data/nstar_reference.json), with sources).
+
+**Run time.** Each run: 8,500 steps on 2.65 M nodes, **about 1.2–1.4 h on an 8-core laptop** (AMD Ryzen AI 7 PRO 350, 16 threads).
+
+```bash
+# baseline geometry and TH15 operating point; --nGap/--farL as calibrated
+./build/nstar_erosion --n0 4.0e17 --split 64 --nGap 1.53e18 --farL 3.4 --snap 50 --out run
+python tools/live_nstar3d.py run --yscale 0.513          # live 3D view while it runs
+./build/nstar_rehit run eckstein wei 0.513 --origins       # maps for any yield/angle model
+python tools/calibrate_nstar.py run --gmin=0.17            # refit (needs a far-plume run)
+python tools/plot_nstar_erosion.py run benchmarks/data/nstar_reference.json out \
+       --rate-map run/rate_map_eckstein_wei.csv
+```
+
 ### Plume Electrons and Source Injection
 
-- `plumeElectrons` (default on): a Boltzmann electron fluid downstream of the last grid, n = n∞ exp((V − V∞)/Te∞). By default n∞ is set every step to the mean beam-ion density near the downstream boundary, so the plume is quasi-neutral as it is with a neutralizer.
+- `plumeElectrons` (default on): a Boltzmann electron fluid downstream of the last grid, n = n∞ exp((V − V∞)/Te∞), capped at e³ n∞. By default n∞ is set every step to the mean beam-ion density near the downstream boundary and V∞ = `plumeV_V`, so the plume is quasi-neutral at the beam-plasma potential, as it is with a neutralizer. (The cap used to be e²⁰; where the potential rose far above V∞ the density jumped ~10⁸-fold and produced field spikes and runaway ions.)
 - `plumeFloating` (use with `downstreamNeumann`): n∞ and V∞ are set every step by **global charge balance**. The total Boltzmann electron charge downstream of the last grid equals the total ion charge there, so the beam is fully compensated and the plume potential floats self-consistently. This models a neutralizer when nothing else pins the plume potential (an isolated beamlet with an open downstream face). Without it, an unneutralized beam charges the drift region up and spreads.
 - `injectFullCrossSection`: inject source ions over the whole upstream face, rather than only inside the screen aperture. The extracted current is then set by the sheath and the screen grid. The benchmark uses this.
 - `injectBox` (`injectX0..X1`, `injectY0..Y1`): inject over a rectangle of the upstream face only, e.g. an emitter picked in the import dialog. The macro weight is computed from this area.
@@ -522,6 +567,10 @@ ctest --test-dir build-tests --output-on-failure   # or ./build-tests/bemcs_test
 | Voxelizer | grid-aligned box exact (no edge/vertex streaks); sphere volume within 2% |
 | Floating plume | downstream potential stays between accel grid and source plasma |
 | CAD import | electrodes ordered along the beam, gaps/thicknesses exact, emitter sets upstream length and injection box, bad inputs rejected |
+| Surface normal | exact on a flat face; mean error < 5° on an aperture barrel |
+| Sputter yields | Yamamura–Tawara thresholds and values; Eckstein Xe→Mo fit vs Doerner (2003) and Zoerb (2005) data; Wei peaks vs Yim Table 7 |
+| Secondary emission | Baragiola and measured yields, Vaughan shape, Chung–Everhart median/peak/cut-off |
+| CEX splitting | charge, total weight and expected damage conserved; origin tags kept |
 
 ---
 

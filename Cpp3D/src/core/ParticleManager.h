@@ -42,6 +42,7 @@ public:
         std::vector<double> hitVx, hitVy, hitVz;
         std::vector<Species> hitSpecies;
         std::vector<double> hitWeight;          // macro weight of the particle
+        std::vector<uint8_t> hitOrigin;         // ParticleArray::origin
     };
 
     // Apply boundary conditions after a push and remove lost particles:
