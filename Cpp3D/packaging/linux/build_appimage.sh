@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Build a self-contained AppImage of the PYBEMCS-3D GUI.
+#
+# usage: build_appimage.sh BUILD_DIR OUT_DIR VERSION
+#   Run inside the conda environment used for the build ($CONDA_PREFIX):
+#   Qt, VTK and OpenCASCADE are bundled from it with linuxdeploy.
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+build="$(realpath "$1")"; out="$(realpath -m "$2")"; version="$3"
+env="${CONDA_PREFIX:?activate the build environment first}"
+
+mkdir -p "$out/tools"
+fetch() {
+    [[ -x "$out/tools/$1" ]] || { curl -fsSL -o "$out/tools/$1" "$2"; chmod +x "$out/tools/$1"; }
+}
+fetch linuxdeploy-x86_64.AppImage \
+    https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
+fetch linuxdeploy-plugin-qt-x86_64.AppImage \
+    https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage
+
+app="$out/AppDir"
+rm -rf "$app"
+mkdir -p "$app/usr/bin" "$app/usr/share/applications" "$app/usr/share/icons/hicolor/256x256/apps"
+install -m 755 "$build/PYBEMCS3D" "$app/usr/bin/PYBEMCS3D"
+install -m 644 "$here/pybemcs3d.png" "$app/usr/share/icons/hicolor/256x256/apps/pybemcs3d.png"
+cat > "$app/usr/share/applications/pybemcs3d.desktop" <<ENTRY
+[Desktop Entry]
+Type=Application
+Name=PYBEMCS-3D
+GenericName=Ion Optics Simulator
+Comment=3D beam extraction, sputtering and grid erosion simulation
+Exec=PYBEMCS3D
+Icon=pybemcs3d
+Terminal=false
+Categories=Science;Physics;Education;
+ENTRY
+
+export LD_LIBRARY_PATH="$env/lib:${LD_LIBRARY_PATH:-}"
+export QMAKE="$(command -v qmake6 || command -v qmake)"
+export APPIMAGE_EXTRACT_AND_RUN=1          # no FUSE needed (CI)
+export LDAI_OUTPUT="$out/PYBEMCS-3D_${version}-linux-x86_64.AppImage"
+export VERSION="$version"
+cd "$out"
+"$out/tools/linuxdeploy-x86_64.AppImage" --appdir "$app" \
+    --desktop-file "$app/usr/share/applications/pybemcs3d.desktop" \
+    --icon-file "$app/usr/share/icons/hicolor/256x256/apps/pybemcs3d.png" \
+    --library "$env/lib/libstdc++.so.6" --library "$env/lib/libgomp.so.1" \
+    --plugin qt --output appimage
+echo "AppImage: $LDAI_OUTPUT"

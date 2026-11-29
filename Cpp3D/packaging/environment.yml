@@ -1,0 +1,14 @@
+# Conda environment with the PYBEMCS-3D build dependencies (conda-forge).
+#   conda env create -f Cpp3D/packaging/environment.yml
+# Linux builds also need a compiler from conda-forge:  conda install cxx-compiler
+# Windows builds use MSVC (Visual Studio 2022) with this environment.
+name: pybemcs3d
+channels:
+  - conda-forge
+dependencies:
+  - cmake >=3.21
+  - ninja
+  - qt6-main
+  - vtk
+  - occt
+  - eigen
