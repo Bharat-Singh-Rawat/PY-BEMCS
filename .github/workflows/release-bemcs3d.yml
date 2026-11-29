@@ -90,6 +90,12 @@ jobs:
           qtp="$PREFIX/bin/qtpaths6.exe"; [[ -f "$qtp" ]] || qtp="$PREFIX/bin/qtpaths.exe"
           ls "$PREFIX/bin" | grep -i -E 'windeployqt|qtpaths' || true
           "$wdq" --qtpaths "$qtp" --release --no-translations --compiler-runtime stage/bin/PYBEMCS3D.exe
+          # /openmp:llvm needs the LLVM OpenMP runtime, which neither windeployqt
+          # nor the CMake dependency set picks up (it lives in the VS redist)
+          omp=$(find "$(cygpath -u "$VCToolsRedistDir")" -iname libomp140.x86_64.dll -ipath '*OpenMP.LLVM*' \
+                ! -ipath '*debug*' 2>/dev/null | head -1)
+          [[ -n "$omp" ]] || omp=$(find "$(cygpath -u "$VCINSTALLDIR")" -iname libomp140.x86_64.dll ! -ipath '*debug*' | head -1)
+          echo "OpenMP runtime: $omp"; [[ -n "$omp" ]] && cp "$omp" stage/bin/
           ls stage/bin | head -50; du -sh stage
       - name: Installer
         run: |
