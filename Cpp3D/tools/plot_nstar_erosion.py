@@ -38,27 +38,53 @@ plt.rcParams.update({
 })
 
 
-def load_run(d):
-    m = np.genfromtxt(os.path.join(d, "rate_map.csv"), delimiter=",", names=True)
+def smooth_web(a, web):
+    """3x3 mean over web cells (same definition as nstar_rehit / calibrate_nstar)."""
+    out = np.zeros_like(a)
+    for iy in range(a.shape[0]):
+        for ix in range(a.shape[1]):
+            sl = (slice(max(iy - 1, 0), iy + 2), slice(max(ix - 1, 0), ix + 2))
+            w = web[sl]
+            out[iy, ix] = a[sl][w].mean() if w.any() else 0.0
+    return out
+
+
+def load_run(d, rate_map=None):
+    """Rate map (the run's own, or e.g. a yield-scaled one from nstar_rehit)
+    and the B-B / A-A profiles rebuilt from it."""
+    m = np.genfromtxt(rate_map or os.path.join(d, "rate_map.csv"), delimiter=",", names=True)
     xs, ys = np.unique(m["x_mm"]), np.unique(m["y_mm"])
     nx, ny = len(xs), len(ys)
     rate = m["rate_um_per_khr"].reshape(ny, nx)
     web = m["web"].reshape(ny, nx).astype(bool)
-    bb = np.genfromtxt(os.path.join(d, "profile_BB.csv"), delimiter=",", names=True)
-    aa = np.genfromtxt(os.path.join(d, "profile_AA.csv"), delimiter=",", names=True)
-    with open(os.path.join(d, "summary.txt")) as f:
-        summary = f.read()
+    dx = xs[1] - xs[0]
+    sm = smooth_web(np.where(web, rate, 0.0), web)
+    # B-B: x = Lx/2, from the centre hole (y = Ly/2) down to the groove
+    # (y = 0) and back up its mirror image
+    ix, iyc = int(round(LX / 2 / dx)), int(round(LY / 2 / dx))
+    path = list(range(iyc, -1, -1)) + list(range(1, iyc + 1))
+    bb = np.zeros(len(path), dtype=[("s_mm", float), ("rate_um_per_khr", float), ("web", float)])
+    bb["s_mm"] = np.arange(len(path)) * dx
+    bb["rate_um_per_khr"] = [sm[iy, ix] for iy in path]
+    bb["web"] = [web[iy, ix] for iy in path]
+    aa = np.zeros(nx, dtype=[("x_mm", float), ("rate_um_per_khr", float), ("web", float)])
+    aa["x_mm"], aa["rate_um_per_khr"], aa["web"] = xs, sm[0, :], web[0, :]
+    summary = ""
+    if os.path.exists(os.path.join(d, "summary.txt")):
+        with open(os.path.join(d, "summary.txt")) as f:
+            summary = f.read()
     return xs, ys, rate, web, bb, aa, summary
 
 
 def pit_and_groove(xs, ys, rate, web):
+    """Pit = deepest point within 2 cells of the triple point, groove = value
+    at the bridge centre, both on the 3x3-smoothed map."""
     dx = xs[1] - xs[0]
-    def near_max(x, y, r=0.12):
-        sel = (np.abs(xs[None, :] - x) <= r) & (np.abs(ys[:, None] - y) <= r) & web
-        return rate[sel].max() if sel.any() else np.nan
-    pit = near_max(LX / 2, LY / 6)
-    ix, iy = int(round(LX / 2 / dx)), 0
-    groove = rate[iy, ix] if web[iy, ix] else np.nan
+    sm = smooth_web(np.where(web, rate, 0.0), web)
+    ixp, iyp = int(round(LX / 2 / dx)), int(round(LY / 6 / dx))
+    box = (slice(max(iyp - 2, 0), iyp + 3), slice(max(ixp - 2, 0), ixp + 3))
+    pit = np.where(web[box], sm[box], 0).max()
+    groove = sm[0, int(round(LX / 2 / dx))]
     return pit, groove
 
 
@@ -153,10 +179,11 @@ def main():
     ap.add_argument("run"); ap.add_argument("ref"); ap.add_argument("out")
     ap.add_argument("--frames", type=int, default=70)
     ap.add_argument("--note", default="", help="footer text, e.g. the simulation wall time")
+    ap.add_argument("--rate-map", default=None, help="rate map to plot (default RUN/rate_map.csv)")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     ref = json.load(open(a.ref))
-    xs, ys, rate, web, bb, aa, summary = load_run(a.run)
+    xs, ys, rate, web, bb, aa, summary = load_run(a.run, a.rate_map)
     pit, groove = pit_and_groove(xs, ys, rate, web)
     T_END = ref["ldt_center"]["time_kh"]
     elt = ref["elt_center_pit_depth"]

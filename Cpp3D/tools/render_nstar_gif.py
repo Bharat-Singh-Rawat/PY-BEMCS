@@ -135,10 +135,7 @@ def main():
     ap.add_argument("--rate-map", default=None)
     a = ap.parse_args()
     ref = json.load(open(a.ref))
-    xs, ys, rate, web, bb, aa, summary = pn.load_run(a.run)
-    if a.rate_map:
-        m = np.genfromtxt(a.rate_map, delimiter=",", names=True)
-        rate = m["rate_um_per_khr"].reshape(len(ys), len(xs))
+    xs, ys, rate, web, bb, aa, summary = pn.load_run(a.run, a.rate_map)
     rate = np.where(web, rate, 0.0)
     pit, groove = pn.pit_and_groove(xs, ys, rate, web)
     T_END = ref["ldt_center"]["time_kh"]
