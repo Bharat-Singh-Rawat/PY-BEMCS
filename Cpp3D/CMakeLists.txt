@@ -34,6 +34,7 @@ set(CORE_SOURCES
     src/core/SputteringModel.cpp
     src/core/ThermalSolver3D.cpp
     src/core/Simulator3D.cpp
+    src/core/Materials.cpp
 )
 add_library(bemcs_core STATIC ${CORE_SOURCES})
 target_include_directories(bemcs_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)

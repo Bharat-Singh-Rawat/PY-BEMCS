@@ -8,6 +8,7 @@
 #include "core/ParticleManager.h"
 #include "core/CollisionHandler.h"
 #include "core/SputteringModel.h"
+#include "core/Materials.h"
 #include "core/ThermalSolver3D.h"
 #include "core/Simulator3D.h"
 #include "geometry/Voxelizer.h"
@@ -232,8 +233,9 @@ int main() {
         SimParams p; p.macroWeight = 1e6; p.accelFactor = 1e3; p.cellFailThreshold = 1e9;
         SputteringModel sm;
         sm.accumulateDamage(g, h, p);
-        double atoms = MOLY_NUMBER_DENSITY * std::pow(g.dx * 1e-3, 3);
-        double want = SputteringModel::sputterYield(500.0) * 1e6 * 1e3 / atoms;
+        double atoms = gridMaterial(p.gridMaterial).numberDensity() * std::pow(g.dx * 1e-3, 3);
+        // No impact velocity recorded -> normal incidence
+        double want = SputteringModel::sputterYield(500.0, 1.0, p) * 1e6 * 1e3 / atoms;
         near(g.damage[id] / want, 1.0, 1e-12, "damage fraction");
     });
 
@@ -512,6 +514,96 @@ int main() {
         CadDomainOptions none = o; none.bodyVoltage.clear();
         check(!buildCadDomain(m, none, p2, d2, err) && err.find("Set Voltage") != std::string::npos,
               "no voltages -> error tells the user what to do");
+    });
+
+    // 17. Surface normals for incidence angles: exact on a flat face, and
+    //     radial on an aperture barrel to within a few degrees.
+    run("Surface normal: flat face and aperture barrel", [] {
+        SimParams p;
+        p.Lx = p.Ly = 4.0; p.Lz = 4.0; p.dx = p.dy = p.dz = 0.05;
+        Grid3D g; g.initialize(p);
+        const double cx = 2.0, cy = 2.0, R = 1.0;     // hole radius 1 mm
+        for (int iz = 0; iz < g.nz; iz++)
+            for (int iy = 0; iy < g.ny; iy++)
+                for (int ix = 0; ix < g.nx; ix++) {
+                    const double x = ix * g.dx, y = iy * g.dy, z = iz * g.dz;
+                    const bool plate = z >= 1.5 && z <= 2.5;
+                    const bool hole = std::hypot(x - cx, y - cy) < R;
+                    if (plate && !hole) g.isBound[g.idx(ix, iy, iz)] = 1;
+                }
+        double n[3];
+        // Downstream face, away from the hole
+        check(g.surfaceNormal(5, 5, static_cast<int>(std::lround(2.5 / g.dz)), n), "face normal found");
+        near(n[2], 1.0, 1e-12, "downstream face normal = +z");
+        // Barrel: max angle error between the normal and the inward radial
+        double worst = 0.0, sum = 0.0; int cnt = 0;
+        const int iz = static_cast<int>(std::lround(2.0 / g.dz));
+        for (int iy = 0; iy < g.ny; iy++)
+            for (int ix = 0; ix < g.nx; ix++) {
+                const size_t id = g.idx(ix, iy, iz);
+                if (!g.isBound[id]) continue;
+                const double x = ix * g.dx - cx, y = iy * g.dy - cy, r = std::hypot(x, y);
+                if (r > R + 0.75 * g.dx) continue;       // first solid ring only
+                if (!g.surfaceNormal(ix, iy, iz, n)) continue;
+                const double c = std::clamp(-(n[0] * x + n[1] * y) / r, -1.0, 1.0);
+                const double a = std::acos(c) * 180.0 / PI;
+                worst = std::max(worst, a); sum += a; cnt++;
+            }
+        check(cnt > 0 && sum / cnt < 5.0, "barrel normal: mean error < 5 deg", sum / cnt, 5.0);
+        check(worst < 12.0, "barrel normal: worst error < 12 deg", worst, 12.0);
+        std::printf("    (barrel normal error: mean %.1f, worst %.1f deg over %d nodes)\n",
+                    sum / cnt, worst, cnt);
+    });
+
+    // 18. Sputter yield models against their sources.
+    run("Sputter yields: Yamamura-Tawara, Eckstein Xe fit, angular", [] {
+        const auto& Xe = projectile(IonGas::Xenon);
+        const auto& Ar = projectile(IonGas::Argon);
+        const auto& Mo = gridMaterial(GridMaterialId::Molybdenum);
+        const auto& C = gridMaterial(GridMaterialId::Graphite);
+        const auto& Ti = gridMaterial(GridMaterialId::Titanium);
+        // Thresholds [YT96 eqs. 18-19]; Xe->C 160.84 eV quoted by JSASS 2015
+        near(SputteringModel::thresholdYamamuraTawara(Xe, C), 160.84, 0.1, "YT Eth Xe->C");
+        near(SputteringModel::thresholdYamamuraTawara(Xe, Mo), 46.8, 0.1, "YT Eth Xe->Mo");
+        check(SputteringModel::yieldYamamuraTawara(40.0, Xe, Mo) == 0.0, "YT zero below threshold");
+        // Formula evaluation (research notes, Section 2.1)
+        const double ref[][3] = {{100, 0.0333, 0}, {500, 0.627, 0}, {1000, 1.181, 0}, {1500, 1.598, 0}};
+        for (auto& r : ref)
+            near(SputteringModel::yieldYamamuraTawara(r[0], Xe, Mo) / r[1], 1.0, 0.005, "YT Xe->Mo");
+        near(SputteringModel::yieldYamamuraTawara(1000, Ar, Ti) / 0.734, 1.0, 0.005, "YT Ar->Ti 1 keV");
+        // Eckstein Xe->Mo fit vs measurements: Doerner et al. 2003 (15-100 eV,
+        // spectroscopic) within 35%, and every point within a factor 3
+        // (the data sets themselves differ by ~2x above 100 eV)
+        const double doerner[][2] = {{15, 2.5e-7}, {20, 1.7e-5}, {30, 3.0e-4}, {50, 3.6e-3},
+                                     {100, 0.03}};
+        for (auto& d : doerner) {
+            const double r = SputteringModel::yieldEcksteinXe(d[0], Mo) / d[1];
+            check(r > 0.65 && r < 1.35, "Eckstein Xe->Mo vs Doerner 2003", r, 1.0);
+        }
+        const double other[][2] = {{150, 0.059}, {200, 0.162}, {500, 0.44}, {1000, 1.11},
+                                   {1500, 1.54}};   // Doerner, Zoerb 2005
+        for (auto& d : other) {
+            const double r = SputteringModel::yieldEcksteinXe(d[0], Mo) / d[1];
+            check(r > 1.0 / 3.0 && r < 3.0, "Eckstein Xe->Mo vs data (factor 3)", r, 1.0);
+        }
+        // Wei angular fits [YIM17 Table 7]: peak height and angle
+        struct W { const GridMaterial* m; double peak, angle; };
+        for (W w : {W{&Mo, 1.9, 56}, W{&Ti, 4.6, 62}, W{&C, 3.1, 66}}) {
+            double best = 0, at = 0;
+            for (double a = 0; a < 89.9; a += 0.1) {
+                double y = SputteringModel::angularWei(a * PI / 180, *w.m);
+                if (y > best) { best = y; at = a; }
+            }
+            near(best, w.peak, 0.06, std::string("Wei peak ") + w.m->name);
+            near(at, w.angle, 1.0, std::string("Wei peak angle ") + w.m->name);
+        }
+        near(SputteringModel::angularWei(0.0, Mo), 1.0, 1e-12, "Wei = 1 at normal incidence");
+        check(SputteringModel::angularWei(0.5 * PI, Mo) == 0.0, "Wei = 0 at grazing");
+        // Combined selector: oblique impact sputters more than normal
+        SimParams p;
+        const double y0 = SputteringModel::sputterYield(300, 1.0, p);
+        const double y60 = SputteringModel::sputterYield(300, 0.5, p);
+        near(y60 / y0, SputteringModel::angularWei(PI / 3, Mo), 1e-12, "selector applies angle");
     });
 
     std::printf("\n%d checks, %d failures\n", g_checks, g_failures);

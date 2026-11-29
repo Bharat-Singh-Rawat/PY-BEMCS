@@ -9,10 +9,11 @@ void ThermalSolver3D::advance(Grid3D& grid, const ParticleManager::HitInfo& hits
                               double mass, const SimParams& params) {
     const int nx = grid.nx, ny = grid.ny, nz = grid.nz;
     const double hx = grid.dx * 1e-3, hy = grid.dy * 1e-3, hz = grid.dz * 1e-3;
-    const double C = MOLY_DENSITY * MOLY_CP * hx * hy * hz;           // [J/K]
-    const double Gx = MOLY_K * hy * hz / hx;                          // [W/K]
-    const double Gy = MOLY_K * hx * hz / hy;
-    const double Gz = MOLY_K * hx * hy / hz;
+    const GridMaterial& mat = gridMaterial(params.gridMaterial);
+    const double C = mat.massDensity * mat.cp * hx * hy * hz;         // [J/K]
+    const double Gx = mat.k * hy * hz / hx;                           // [W/K]
+    const double Gy = mat.k * hx * hz / hy;
+    const double Gz = mat.k * hx * hy / hz;
     const double Ax = hy * hz, Ay = hx * hz, Az = hx * hy;            // face areas
     const double Dt = params.dt * params.accelFactor;                 // [s]
     const double epsSig = params.emissivity * SIGMA_SB;

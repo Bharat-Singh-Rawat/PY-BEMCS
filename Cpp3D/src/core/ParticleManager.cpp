@@ -205,13 +205,15 @@ ParticleManager::removeDeadParticles(ParticleArray& particles,
 
         bool hit = false, lost = false;
         double hx = 0, hy = 0, hz = 0;
+        bool flipX = false, flipY = false;   // mirror parity at the impact point
         for (int k = 1; k <= nSamp; k++) {
             const double t = static_cast<double>(k) / nSamp;
             double qx = sx + t * (px - sx), qy = sy + t * (py - sy), qz = sz + t * (pz - sz);
             if (qz < 0.0 || qz > Lz) { lost = true; break; }
-            fold(qx, Lx); fold(qy, Ly);
+            const bool fx = fold(qx, Lx), fy = fold(qy, Ly);
             if (grid.isInsideBoundary(qx, qy, qz)) {
                 hit = true; hx = qx; hy = qy; hz = qz;
+                flipX = fx; flipY = fy;
                 break;
             }
         }
@@ -236,6 +238,10 @@ ParticleManager::removeDeadParticles(ParticleArray& particles,
             info.hitIx.push_back(std::clamp(static_cast<int>(std::lround(hx / grid.dx)), 0, grid.nx - 1));
             info.hitIy.push_back(std::clamp(static_cast<int>(std::lround(hy / grid.dy)), 0, grid.ny - 1));
             info.hitIz.push_back(std::clamp(static_cast<int>(std::lround(hz / grid.dz)), 0, grid.nz - 1));
+            info.hitVx.push_back(flipX ? -particles.vx[i] : particles.vx[i]);
+            info.hitVy.push_back(flipY ? -particles.vy[i] : particles.vy[i]);
+            info.hitVz.push_back(particles.vz[i]);
+            info.hitSpecies.push_back(particles.species[i]);
         }
     }
 

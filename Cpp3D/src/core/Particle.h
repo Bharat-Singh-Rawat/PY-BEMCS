@@ -1,5 +1,6 @@
 #pragma once
 #include "Vec3.h"
+#include "Materials.h"
 #include <vector>
 #include <cstdint>
 
@@ -127,6 +128,22 @@ struct SimParams {
     // atoms it contains (1.0 = the whole voxel has been sputtered away).
     // grid.damage stores the same dimensionless fraction.
     double cellFailThreshold = 1.0;
+
+    // Grid material: sputter constants, atom density, electron emission
+    // and thermal properties (core/Materials.h).
+    GridMaterialId gridMaterial = GridMaterialId::Molybdenum;
+
+    // Sputter yield vs energy at normal incidence:
+    //  EcksteinFit    - Eckstein formula with the xenon fits of Yim (2017),
+    //                   fitted to measured data down to ~15 eV (default)
+    //  YamamuraTawara - analytic Yamamura-Tawara (1996), any ion/target
+    //  Legacy         - 1.05e-4 (E - 30)^1.5, the original Xe-Mo fit
+    enum class SputterYield { EcksteinFit, YamamuraTawara, Legacy };
+    SputterYield sputterYield = SputterYield::EcksteinFit;
+    // Incidence-angle dependence: Wei form with Yim (2017) xenon fits
+    // (default), Yamamura with the 30 keV Xe-Mo fit, or none.
+    enum class SputterAngular { Wei, Yamamura, None };
+    SputterAngular sputterAngular = SputterAngular::Wei;
     double macroWeight      = 3e5;
 
     // RF co-extraction

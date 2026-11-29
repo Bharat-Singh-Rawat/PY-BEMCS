@@ -283,4 +283,30 @@ bool Grid3D::isInsideBoundary(double px, double py, double pz) const {
     return isBound[idx(ix, iy, iz)] != 0;
 }
 
+bool Grid3D::surfaceNormal(int ix, int iy, int iz, double n[3]) const {
+    double sx = 0.0, sy = 0.0, sz = 0.0;
+    constexpr int R = 3;
+    for (int dz = -R; dz <= R; dz++)
+        for (int dy = -R; dy <= R; dy++)
+            for (int dx = -R; dx <= R; dx++) {
+                const int r2 = dx * dx + dy * dy + dz * dz;
+                if (r2 == 0 || r2 > R * R) continue;       // sphere of radius R
+                int jx = ix + dx, jy = iy + dy;
+                const int jz = iz + dz;
+                if (jz < 0 || jz >= nz) continue;
+                // x/y walls are symmetry planes: mirror neighbours across them
+                if (jx < 0) jx = -jx; else if (jx >= nx) jx = 2 * (nx - 1) - jx;
+                if (jy < 0) jy = -jy; else if (jy >= ny) jy = 2 * (ny - 1) - jy;
+                if (jx < 0 || jx >= nx || jy < 0 || jy >= ny) continue;
+                if (isBound[idx(jx, jy, jz)]) continue;
+                // Weight by 1/r so the nearest vacuum dominates
+                const double w = 1.0 / std::sqrt(static_cast<double>(r2));
+                sx += w * dx * this->dx; sy += w * dy * this->dy; sz += w * dz * this->dz;
+            }
+    const double len = std::sqrt(sx * sx + sy * sy + sz * sz);
+    if (len == 0.0) return false;
+    n[0] = sx / len; n[1] = sy / len; n[2] = sz / len;
+    return true;
+}
+
 } // namespace BEMCS

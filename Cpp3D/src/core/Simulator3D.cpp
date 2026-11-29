@@ -137,7 +137,7 @@ bool Simulator3D::step(const SimParams& params) {
 
     // ── E. Hit detection & removal ─────────────────────────────────────
     auto ionHits = particleMgr_.removeDeadParticles(ions_, grid_, M_XE, dt_, true);
-    particleMgr_.removeDeadParticles(electrons_, grid_, M_ELECTRON, dt_, false);
+    auto electronHits = particleMgr_.removeDeadParticles(electrons_, grid_, M_ELECTRON, dt_, true);
 
     electrodeCurrent_.assign(grid_.gridMasks.size(), 0.0);
     for (size_t h = 0; h < ionHits.hitIndices.size(); h++) {

@@ -37,6 +37,10 @@ public:
         std::vector<size_t> hitIndices;
         std::vector<double> hitEnergies_eV;
         std::vector<int> hitIx, hitIy, hitIz;  // Grid cell of impact
+        // Velocity at impact [m/s], in the frame of the impact point (the
+        // components are mirrored if the path crossed a symmetry wall)
+        std::vector<double> hitVx, hitVy, hitVz;
+        std::vector<Species> hitSpecies;
     };
 
     // Apply boundary conditions after a push and remove lost particles:
