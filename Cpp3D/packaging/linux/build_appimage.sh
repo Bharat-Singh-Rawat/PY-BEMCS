@@ -39,7 +39,7 @@ ENTRY
 export LD_LIBRARY_PATH="$env/lib:${LD_LIBRARY_PATH:-}"
 export QMAKE="$(command -v qmake6 || command -v qmake)"
 export APPIMAGE_EXTRACT_AND_RUN=1          # no FUSE needed (CI)
-export LDAI_OUTPUT="$out/PYBEMCS-3D_${version}-linux-x86_64.AppImage"
+export LDAI_OUTPUT="$out/PYBEMCS-3D_v${version}-linux-x86_64.AppImage"
 export VERSION="$version"
 cd "$out"
 "$out/tools/linuxdeploy-x86_64.AppImage" --appdir "$app" \
