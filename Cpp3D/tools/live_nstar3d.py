@@ -118,7 +118,14 @@ if SHOT:
 iren = vtk.vtkRenderWindowInteractor(); iren.SetRenderWindow(win)
 iren.SetInteractorStyle(vtk.vtkInteractorStyleTrackballCamera())
 
-s0 = read_snap()
+import time
+while True:                      # wait for the run's first snapshot
+    try:
+        s0 = read_snap()
+        break
+    except Exception:
+        print(f"waiting for {SNAP} ...", flush=True)
+        time.sleep(3)
 Lx, Ly = s0["Lx"], s0["Ly"]
 
 gm = vtk.vtkPolyDataMapper(); gm.SetInputData(grid_surfaces(s0)); gm.ScalarVisibilityOff()
