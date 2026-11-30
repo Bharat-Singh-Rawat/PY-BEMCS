@@ -704,6 +704,44 @@ int main() {
         check(a.origin[0] == 2 && a.count == static_cast<size_t>(N * 8 - 1), "compact keeps origin tags");
     });
 
+    // Particle neutralizer placement: the auto plane lies downstream of the
+    // grids and inside the domain for any Lz, explicit values are clamped
+    // with a warning, injected electrons survive, and the Boltzmann plume
+    // fluid is switched off while the particle neutralizer runs.
+    run("Particle neutralizer placement and plume hand-off", [] {
+        SimParams p;
+        p.Lx = p.Ly = 2.0; p.Lz = 6.0; p.dx = p.dy = p.dz = 0.1;
+        p.plasmaDensity = 1e16; p.electronTemp_eV = 3.0;
+        GridOptic screen; screen.voltage_V = 1000; screen.thickness_mm = 0.5; screen.gap_mm = 1.0; screen.hole_radius_mm = 0.8;
+        GridOptic accel;  accel.voltage_V = -200;  accel.thickness_mm = 1.0;  accel.gap_mm = 1.0;  accel.hole_radius_mm = 0.5;
+        p.grids = {screen, accel};
+        const double zExit = p.firstGridZ_mm + 0.5 + 1.0 + 1.0;
+        Simulator3D sim;
+        sim.buildDomain(p);
+        const Grid3D& g = sim.getGrid();
+
+        auto a = Simulator3D::resolveNeutralizer(p, g);  // auto defaults
+        near(a.z_mm, zExit + 0.9 * (p.Lz - zExit), 1e-12, "auto z = 90% from grid exit to Lz");
+        near(a.r_mm, 0.5 * p.Lx - p.dx, 1e-12, "auto r = half-width - dx");
+        check(a.warning.empty(), "no warning for auto placement");
+
+        SimParams q = p; q.neutX_mm = 9.0; q.neutR_mm = 3.0;  // old fixed values
+        auto c = Simulator3D::resolveNeutralizer(q, g);
+        near(c.z_mm, p.Lz - p.dx, 1e-12, "z beyond Lz clamped inside domain");
+        near(c.r_mm, 0.5 * p.Lx - p.dx, 1e-12, "oversized radius clamped");
+        check(!c.warning.empty(), "clamping is reported");
+
+        q.neutX_mm = 1.0;  // upstream of the grids
+        near(Simulator3D::resolveNeutralizer(q, g).z_mm, zExit + p.dz, 1e-12,
+             "z upstream of grids moved just past the exit face");
+
+        p.neutRate = 20;
+        sim.step(p);
+        check(sim.getElectronCount() >= p.neutRate, "neutralizer electrons survive injection",
+              sim.getElectronCount(), p.neutRate);
+        near(sim.getGrid().plumeDensity, 0.0, 0.0, "plume fluid off while neutralizer runs");
+    });
+
     std::printf("\n%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

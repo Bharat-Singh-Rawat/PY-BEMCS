@@ -296,6 +296,19 @@ void MainWindow::onBuildDomain() {
             .arg(stats.numTriangles);
     statusBar()->showMessage(msg);
     logMessage(msg);
+
+    if (currentParams_.neutRate > 0) {
+        const auto np = Simulator3D::resolveNeutralizer(currentParams_, simulator_.getGrid());
+        const double s = currentParams_.dimScaleFactor > 0.0 ? currentParams_.dimScaleFactor : 1.0;
+        logMessage(QString("Neutralizer: %1 e-/step at z = %2 mm, r = %3 mm%4; "
+                           "Boltzmann plume fluid off")
+                       .arg(currentParams_.neutRate)
+                       .arg(np.z_mm * s, 0, 'f', 2)
+                       .arg(np.r_mm * s, 0, 'f', 2)
+                       .arg(currentParams_.neutX_mm <= 0.0 ? " (auto)" : ""));
+        if (!np.warning.empty())
+            logMessage("WARNING: " + QString::fromStdString(np.warning));
+    }
 }
 
 SimParams MainWindow::paramsFromPanel() const {

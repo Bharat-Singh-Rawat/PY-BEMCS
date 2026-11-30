@@ -170,10 +170,18 @@ struct SimParams {
     double rfAmplitudeV     = 500.0;
 
     // Neutralizer
+    // Particle neutralizer: macro-electrons injected per step (0 = off).
+    // When on, it replaces the Boltzmann plume fluid (plumeElectrons) so the
+    // beam is not neutralised twice. See Simulator3D::resolveNeutralizer.
     int    neutRate         = 0;
     double neutElectronTemp = 5.0;
-    double neutX_mm        = 9.0; // Neutralizer Z position along beam
-    double neutR_mm        = 3.0;
+    // Injection plane along the beam [mm]. <= 0 = auto: 90% of the way from
+    // the last grid's exit face to the downstream face. Explicit values are
+    // clamped into the region downstream of the grids.
+    double neutX_mm        = -1.0;
+    // Injection radius about the beam axis [mm]. <= 0 = auto: the domain's
+    // transverse half-width minus one cell. Larger values are clamped.
+    double neutR_mm        = -1.0;
 
     // Advanced
     double plasmaOffset_V  = 20.0;
