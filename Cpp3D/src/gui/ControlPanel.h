@@ -95,6 +95,7 @@ private:
     QDoubleSpinBox* spinRFAmp_;
 
     // Neutralizer
+    QComboBox* comboNeutMode_;    // Off / Match beam current / Fixed rate
     QSpinBox* spinNeutRate_;
     QDoubleSpinBox* spinNeutTemp_;
     QDoubleSpinBox* spinNeutZ_;   // 0 = Auto

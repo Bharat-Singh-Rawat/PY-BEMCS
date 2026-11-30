@@ -182,6 +182,15 @@ struct SimParams {
     // Injection radius about the beam axis [mm]. <= 0 = auto: the domain's
     // transverse half-width minus one cell. Larger values are clamped.
     double neutR_mm        = -1.0;
+    // Current-balanced neutralizer: each step, inject as much electron
+    // charge as the beam-ion charge that left through z = Lz in the previous
+    // step (a real neutralizer emits the beam current), instead of neutRate.
+    bool   neutCurrentBalance = false;
+    // The particle neutralizer is on with a fixed rate or current balance.
+    // While it runs, the downstream boundary floats (Neumann, see
+    // downstreamNeumann): a 0 V face would hold the plume ~accel-grid voltage
+    // below it and the field would sweep every electron out of the domain.
+    bool neutralizerOn() const { return neutCurrentBalance || neutRate > 0; }
 
     // Advanced
     double plasmaOffset_V  = 20.0;

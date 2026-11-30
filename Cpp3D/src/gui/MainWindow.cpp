@@ -297,12 +297,14 @@ void MainWindow::onBuildDomain() {
     statusBar()->showMessage(msg);
     logMessage(msg);
 
-    if (currentParams_.neutRate > 0) {
+    if (currentParams_.neutralizerOn()) {
         const auto np = Simulator3D::resolveNeutralizer(currentParams_, simulator_.getGrid());
         const double s = currentParams_.dimScaleFactor > 0.0 ? currentParams_.dimScaleFactor : 1.0;
-        logMessage(QString("Neutralizer: %1 e-/step at z = %2 mm, r = %3 mm%4; "
-                           "Boltzmann plume fluid off")
-                       .arg(currentParams_.neutRate)
+        logMessage(QString("Neutralizer: %1 at z = %2 mm, r = %3 mm%4; "
+                           "downstream boundary floating, plume fluid off")
+                       .arg(currentParams_.neutCurrentBalance
+                                ? QString("emitting the beam current")
+                                : QString("%1 e-/step").arg(currentParams_.neutRate))
                        .arg(np.z_mm * s, 0, 'f', 2)
                        .arg(np.r_mm * s, 0, 'f', 2)
                        .arg(currentParams_.neutX_mm <= 0.0 ? " (auto)" : ""));
@@ -401,6 +403,11 @@ void MainWindow::onStartStop(bool running) {
             return;
         }
         currentParams_ = paramsFromPanel();
+        // The downstream boundary type is fixed at Build Domain.
+        if (currentParams_.neutralizerOn() && !simulator_.getGrid().downstreamNeumann)
+            logMessage("WARNING: neutralizer turned on after Build Domain - rebuild the "
+                       "domain so the downstream boundary floats, or electrons will be "
+                       "swept out of the domain.");
         simThread_->setParams(currentParams_, controlPanel_->stepsPerFrame());
         simThread_->start();
         statusBar()->showMessage("Simulation running...");

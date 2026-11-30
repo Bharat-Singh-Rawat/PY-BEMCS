@@ -54,6 +54,8 @@ void Simulator3D::buildDomainFromMasks(const SimParams& params,
 void Simulator3D::finishBuild(const SimParams& params) {
     dt_ = params.dt;
     iteration_ = 0;
+    ionExitWeight_ = 0.0;
+    neutCarry_ = 0.0;
 
     // Macro weight: ~500 macro-ions injected per step from the Bohm flux
     // over the injection area.
@@ -115,11 +117,17 @@ bool Simulator3D::step(const SimParams& params) {
     // ── A. Inject particles ────────────────────────────────────────────
     particleMgr_.injectIons(ions_, grid_, p);
     particleMgr_.injectSourceElectrons(electrons_, grid_, p);
-    if (p.neutRate > 0) {
+    if (p.neutralizerOn()) {
         const auto np = resolveNeutralizer(p, grid_);
         SimParams pn = p;
         pn.neutX_mm = np.z_mm;
         pn.neutR_mm = np.r_mm;
+        if (p.neutCurrentBalance) {
+            // Emit the beam current that left last step (carry the fraction).
+            neutCarry_ += ionExitWeight_ / p.macroWeight;
+            pn.neutRate = static_cast<int>(neutCarry_);
+            neutCarry_ -= pn.neutRate;
+        }
         particleMgr_.injectNeutralizerElectrons(electrons_, grid_, pn);
     }
 
@@ -143,6 +151,11 @@ bool Simulator3D::step(const SimParams& params) {
     }
 
     // ── E. Hit detection & removal ─────────────────────────────────────
+    // Beam-ion charge leaving through the downstream face (for the
+    // current-balanced neutralizer).
+    ionExitWeight_ = 0.0;
+    for (size_t i = 0; i < ions_.count; i++)
+        if (ions_.alive[i] && ions_.z[i] > grid_.Lz) ionExitWeight_ += ions_.weight[i];
     auto ionHits = particleMgr_.removeDeadParticles(ions_, grid_, M_XE, dt_, true);
     auto electronHits = particleMgr_.removeDeadParticles(electrons_, grid_, M_ELECTRON, dt_, true);
 
@@ -238,7 +251,7 @@ void Simulator3D::updatePlumeModel(const SimParams& p) {
     grid_.plumeDensity = 0.0;
     // The particle neutralizer supplies the plume electrons itself; keeping
     // the Boltzmann fluid as well would neutralise the beam twice.
-    if (!p.plumeElectrons || p.neutRate > 0 || p.grids.empty()) return;
+    if (!p.plumeElectrons || p.neutralizerOn() || p.grids.empty()) return;
 
     // Exit face of the last grid
     double z = p.firstGridZ_mm;
@@ -298,6 +311,8 @@ void Simulator3D::updatePlumeModel(const SimParams& p) {
 
 void Simulator3D::reset() {
     iteration_ = 0;
+    ionExitWeight_ = 0.0;
+    neutCarry_ = 0.0;
     ions_.clear();
     electrons_.clear();
     grid_ = Grid3D();

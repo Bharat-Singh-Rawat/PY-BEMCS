@@ -1,4 +1,4 @@
-**PYBEMCS-3D 2.0.1** fixes the particle neutralizer. The default physics is unchanged from 2.0.0, so the NSTAR benchmark results still apply.
+**PYBEMCS-3D 2.0.1** fixes the particle neutralizer so its electrons mix with the beam. The default physics (neutralizer off) is unchanged from 2.0.0, so the NSTAR benchmark results still apply.
 
 ## Download
 
@@ -11,18 +11,23 @@ Qt 6, VTK 9 and OpenCASCADE are bundled; nothing else to install. To build from 
 
 ## Fixes
 
-### Particle neutralizer
-In 2.0.0 the neutralizer injected electrons at a fixed z = 9 mm and r = 3 mm, whatever the domain was. With Lz below 9 mm every electron started outside the domain and was deleted at once; in longer domains they could start inside or upstream of the grids. So the neutralizer electrons never appeared or never moved toward the beam.
+### Neutralizer electrons now mix with the beam
+In 2.0.0, neutralizer electrons never reached the beam:
+- They were injected at a fixed z = 9 mm, r = 3 mm. With Lz below 9 mm every electron started outside the domain; in longer domains they could start inside or upstream of the grids.
+- The downstream face was held at 0 V, so the accel grid's field filled the whole plume (about 50 V/mm in the default domain) and swept the electrons out within a few nanoseconds.
 
-- The injection plane now defaults to 90% of the way from the last grid's exit face to the downstream boundary, and the radius to the domain half-width.
-- New **Z position** and **Radius** controls in the Neutralizer section (0 = Auto). Values outside the domain are clamped, and the log reports where the neutralizer is and any clamping when you build the domain.
-- While the particle neutralizer runs, the Boltzmann plume-electron fluid is switched off, so the beam is not neutralised twice.
-- The neutralizer stays off by default (rate 0); the default downstream electrons remain the Boltzmann plume fluid, which is not drawn as particles.
+Changes:
+- New **Mode** selector in the Neutralizer section:
+  - **Off (plume fluid):** the default, unchanged from 2.0.0. Downstream electrons are a Boltzmann fluid and are not drawn as particles.
+  - **Match beam current:** particle electrons are emitted at the beam-ion current leaving the domain, as a real neutralizer does. They drift upstream into the beam and neutralise about 90% of the downstream ion charge.
+  - **Fixed rate:** a fixed number of macro-electrons per step, as in 2.0.0.
+- With a particle neutralizer, the downstream boundary floats and the plume fluid is switched off, so the beam is not neutralised twice. Set the mode before **Build Domain**; the log warns if you change it afterwards.
+- The injection plane defaults to 90% of the way from the last grid's exit face to the downstream boundary, and the radius to the domain half-width. New **Z position** and **Radius** controls (0 = Auto). Values outside the domain are clamped, and the log reports the placement.
 
 ### About dialog version
 The About dialog showed version 1.0.0 in 2.0.0. The version now comes from the build (the release tag in CI).
 
-New physics test: neutralizer placement, clamping and plume hand-off.
+New physics tests: neutralizer placement and clamping; current-balanced neutralizer mixing with the beam.
 
 ## Citation
 Rawat, B. S. and Magrin, N., *Python Beam Extraction and Monte Carlo Simulator (PY-BEMCS)*, GitHub (2026), https://github.com/Bharat-Singh-Rawat/PY-BEMCS

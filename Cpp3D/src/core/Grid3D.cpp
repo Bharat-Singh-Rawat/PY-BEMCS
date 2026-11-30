@@ -19,7 +19,8 @@ void Grid3D::initialize(const SimParams& params) {
     nz = static_cast<int>(std::lround(Lz / dz)) + 1;
     // Snap the domain to the node lattice so bounds checks match the grid.
     Lx = (nx - 1) * dx; Ly = (ny - 1) * dy; Lz = (nz - 1) * dz;
-    downstreamNeumann = params.downstreamNeumann;
+    // A particle neutralizer needs a floating plume (see SimParams).
+    downstreamNeumann = params.downstreamNeumann || params.neutralizerOn();
     downstreamV = params.downstreamV_V;
     totalCells = static_cast<size_t>(nx) * ny * nz;
 

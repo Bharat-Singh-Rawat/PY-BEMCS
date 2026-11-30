@@ -123,6 +123,9 @@ private:
 
     // Update grid_.plume* from params and the current ion population.
     void updatePlumeModel(const SimParams& p);
+
+    double ionExitWeight_ = 0.0;  // ion weight that left through z = Lz last step
+    double neutCarry_ = 0.0;      // fractional neutralizer macro-electrons
 };
 
 } // namespace BEMCS

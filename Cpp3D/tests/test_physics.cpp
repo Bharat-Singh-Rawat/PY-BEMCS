@@ -742,6 +742,34 @@ int main() {
         near(sim.getGrid().plumeDensity, 0.0, 0.0, "plume fluid off while neutralizer runs");
     });
 
+    // Current-balanced neutralizer with a floating plume: electrons are
+    // emitted at the beam current, drift upstream from the injection plane
+    // into the beam and neutralise most of the downstream ion charge. (With
+    // a 0 V downstream face the accel-grid field sweeps them out instead.)
+    run("Current-balanced neutralizer mixes with the beam", [] {
+        SimParams p;
+        p.Lx = p.Ly = 2.0; p.Lz = 6.0; p.dx = p.dy = p.dz = 0.1;
+        p.plasmaDensity = 1e16; p.electronTemp_eV = 3.0; p.rngSeed = 7;
+        GridOptic screen; screen.voltage_V = 1000; screen.thickness_mm = 0.5; screen.gap_mm = 1.0; screen.hole_radius_mm = 0.8;
+        GridOptic accel;  accel.voltage_V = -200;  accel.thickness_mm = 1.0;  accel.gap_mm = 1.0;  accel.hole_radius_mm = 0.5;
+        p.grids = {screen, accel};
+        p.neutCurrentBalance = true;
+        Simulator3D sim;
+        sim.buildDomain(p);
+        check(sim.getGrid().downstreamNeumann, "downstream boundary floats with a neutralizer");
+        const double zExit = p.firstGridZ_mm + 0.5 + 1.0 + 1.0;
+        const double zInj = Simulator3D::resolveNeutralizer(p, sim.getGrid()).z_mm;
+        for (int k = 0; k < 600; k++) sim.step(p);
+        double qi = 0, qe = 0, ze = 0, ne = 0;
+        const auto& I = sim.getIons(); const auto& E = sim.getElectrons();
+        for (size_t k = 0; k < I.count; k++) if (I.alive[k] && I.z[k] > zExit) qi += I.weight[k];
+        for (size_t k = 0; k < E.count; k++) if (E.alive[k] && E.z[k] > zExit) { qe += E.weight[k]; ze += E.z[k]; ne++; }
+        std::printf("    (downstream e-/ion charge %.0f%%, mean electron z %.2f mm, injected at %.2f mm)\n",
+                    qi > 0 ? 100 * qe / qi : 0.0, ne > 0 ? ze / ne : 0.0, zInj);
+        check(qi > 0 && qe / qi > 0.5, "electrons neutralise most of the downstream ion charge", qi > 0 ? qe / qi : 0, 0.5);
+        check(ne > 0 && ze / ne < zInj - 0.3, "electrons drift upstream from the injection plane", ne > 0 ? ze / ne : 0, zInj - 0.3);
+    });
+
     std::printf("\n%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }
