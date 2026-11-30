@@ -22,7 +22,7 @@ namespace BEMCS {
 
 namespace {
 const char* kRepoUrl = "https://github.com/Bharat-Singh-Rawat/PY-BEMCS";
-const char* kLicenseUrl = "https://creativecommons.org/licenses/by-nc/4.0/";
+const char* kLicenseUrl = "https://www.gnu.org/licenses/gpl-3.0.html";
 
 const char* kBibtex =
     "@software{PY-BEMCS,\n"
@@ -129,13 +129,14 @@ AboutDialog::AboutDialog(QWidget* parent) : QDialog(parent) {
 
     // ── License ────────────────────────────────────────────────────────
     tabs->addTab(richLabel(QString(
-        "<p>PY-BEMCS is licensed under the <b>Creative Commons Attribution-NonCommercial 4.0 "
-        "International License (CC BY-NC 4.0)</b>.</p>"
-        "<p>You are free to use, share and adapt this software for academic and "
-        "non-commercial research, provided you give appropriate credit (see the Cite tab), "
-        "link to the license and indicate if changes were made. Commercial use is not "
-        "permitted without permission from the authors.</p>"
-        "<p>The software is provided “as is”, without warranty of any kind.</p>"
+        "<p>PY-BEMCS is free software, licensed under the <b>GNU General Public License "
+        "v3.0</b> (GPL-3.0). Copyright © 2026 Bharat Singh Rawat and Nick Magrin.</p>"
+        "<p>You may use, study, modify and redistribute it, including commercially. If you "
+        "distribute modified versions, they must be released under the GPL-3.0 with their "
+        "source code. If you use it in research, please cite it (see the Cite tab).</p>"
+        "<p>Documentation and figures are licensed under CC BY 4.0.</p>"
+        "<p>This program is distributed WITHOUT ANY WARRANTY; without even the implied "
+        "warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.</p>"
         "<p>Full license text: <a href='%1'>%1</a><br>"
         "and the <a href='%2/blob/main/LICENSE'>LICENSE</a> file in the repository.</p>")
         .arg(kLicenseUrl, kRepoUrl)), "License");

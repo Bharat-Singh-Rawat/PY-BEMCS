@@ -578,4 +578,4 @@ ctest --test-dir build-tests --output-on-failure   # or ./build-tests/bemcs_test
 
 ## License
 
-This project is part of the PYBEMCS suite developed by Dr.Bharat Singh Rawat.
+This project is part of the PYBEMCS suite developed by Dr.Bharat Singh Rawat. The source code is licensed under the GNU General Public License v3.0 (see [`LICENSE`](../LICENSE)); documentation, figures and animations under CC BY 4.0 (see [`LICENSE-DOCS.md`](../LICENSE-DOCS.md)). Releases up to BEMCS-3D v2.0.1 were published under CC BY-NC 4.0.

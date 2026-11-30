@@ -373,11 +373,14 @@ Simulations are configured via JSON files in `Python/configurations/` (defaultin
 
 ## 📄 License & Citation
 
-This project is licensed under the **Creative Commons Attribution-NonCommercial 4.0 International License (CC BY-NC 4.0)**. 
+The source code is licensed under the **GNU General Public License v3.0** ([`LICENSE`](LICENSE)). You may use, study, modify and redistribute it, including commercially. If you distribute modified versions, they must be released under the GPL-3.0 with their source code.
 
-You are free to use, share, and adapt this software for academic and non-commercial research, provided proper attribution is given.
+Documentation, figures and animations are licensed under **CC BY 4.0** ([`LICENSE-DOCS.md`](LICENSE-DOCS.md)).
 
-[![License: CC BY-NC 4.0](https://img.shields.io/badge/License-CC%20BY--NC%204.0-lightgrey.svg)](https://creativecommons.org/licenses/by-nc/4.0/)
+Copyright © 2026 Bharat Singh Rawat and Nick Magrin. Releases up to BEMCS-3D v2.0.1 / PY-BEMCS v2.1.1 were published under CC BY-NC 4.0.
+
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
+[![Docs: CC BY 4.0](https://img.shields.io/badge/Docs-CC%20BY%204.0-lightgrey.svg)](https://creativecommons.org/licenses/by/4.0/)
 
 ### Citation
 

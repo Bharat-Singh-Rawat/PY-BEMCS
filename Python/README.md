@@ -317,7 +317,7 @@ The simulator is driven by JSON configuration files located in `configurations/`
 
 ## 📄 License & Citation
 
-This project is licensed under the **Creative Commons Attribution-NonCommercial 4.0 International License (CC BY-NC 4.0)**.
+The source code is licensed under the **GNU General Public License v3.0** (see [`LICENSE`](../LICENSE)); documentation and figures under **CC BY 4.0** (see [`LICENSE-DOCS.md`](../LICENSE-DOCS.md)). Releases up to PY-BEMCS v2.1.1 were published under CC BY-NC 4.0.
 
 ```bibtex
 @software{PY-BEMCS,
