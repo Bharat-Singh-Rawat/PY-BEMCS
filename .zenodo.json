@@ -2,7 +2,7 @@
   "title": "PY-BEMCS: Python Beam Extraction and Monte Carlo Simulator (with the PYBEMCS-3D C++ code)",
   "upload_type": "software",
   "creators": [
-    {"name": "Rawat, Bharat Singh"},
+    {"name": "Rawat, Bharat Singh", "orcid": "0000-0002-6866-3148"},
     {"name": "Magrin, Nicola"}
   ],
   "description": "<p>PY-BEMCS is a source-available particle-in-cell and Monte Carlo code for ion extraction optics of gridded ion thrusters and ion sources. The PYBEMCS-3D C++ code adds a 3D electrostatic PIC solver with charge-exchange collisions, secondary electron emission, angle-dependent sputtering, grid erosion and thermal loading, CAD (STEP) geometry import and a Qt/VTK desktop GUI. Accelerator-grid erosion is calibrated against the NASA NSTAR life tests.</p><p>Free for academic and other non-commercial use under the PolyForm Noncommercial License 1.0.0. Commercial use requires a commercial licence: contact bharat.bharat22@gmail.com.</p>",
