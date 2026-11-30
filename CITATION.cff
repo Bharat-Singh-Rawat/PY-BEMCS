@@ -5,6 +5,7 @@ type: software
 authors:
   - family-names: Rawat
     given-names: Bharat Singh
+    orcid: "https://orcid.org/0000-0002-6866-3148"
   - family-names: Magrin
     given-names: Nicola
 version: 2.0.2
