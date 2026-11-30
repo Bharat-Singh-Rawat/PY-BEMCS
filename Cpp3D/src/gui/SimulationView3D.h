@@ -90,7 +90,8 @@ private:
     vtkSmartPointer<vtkActor> gridActor_;       // smoothed electrode surface
     vtkSmartPointer<vtkPolyData> gridSurface_;
     vtkSmartPointer<vtkActor> domainBoxActor_;
-    vtkSmartPointer<vtkActor> particleActor_;
+    vtkSmartPointer<vtkActor> particleActor_;   // ions (beam + CEX)
+    vtkSmartPointer<vtkActor> electronActor_;   // electrons, drawn on top
     vtkSmartPointer<vtkActor> sliceActor_;
     vtkSmartPointer<vtkActor> contourActor_;
     vtkSmartPointer<vtkScalarBarActor> colorBar_;

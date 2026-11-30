@@ -123,12 +123,60 @@ bool Simulator3D::step(const SimParams& params) {
         pn.neutX_mm = np.z_mm;
         pn.neutR_mm = np.r_mm;
         if (p.neutCurrentBalance) {
-            // Emit the beam current that left last step (carry the fraction).
+            // Emit the beam current extracted last step (carry the fraction;
+            // a net backflow of ions is netted against later emission).
             neutCarry_ += ionExitWeight_ / p.macroWeight;
-            pn.neutRate = static_cast<int>(neutCarry_);
+            // Space-charge limit: a neutralizer cannot drive electrons into a
+            // plume that already holds more electron than ion charge (the
+            // plume potential falls to the cathode's and emission stops).
+            // Without it the heavy macro-electrons, which leave the domain
+            // far more slowly than the beam ions, over-neutralise the plume
+            // (up to ~120% in the physics test) and the negative space
+            // charge pushes them out of the beam. Current not emitted is dropped, not stored.
+            const double zE = params.grids.empty() ? 0.0 : lastGridExitZ(params);
+            double qi = 0.0, qe = 0.0;
+            #pragma omp parallel for reduction(+:qi) schedule(static)
+            for (int i = 0; i < static_cast<int>(ions_.count); i++)
+                if (ions_.alive[i] && ions_.z[i] >= zE) qi += ions_.weight[i];
+            #pragma omp parallel for reduction(+:qe) schedule(static)
+            for (int i = 0; i < static_cast<int>(electrons_.count); i++)
+                if (electrons_.alive[i] && electrons_.z[i] >= zE) qe += electrons_.weight[i];
+            neutCarry_ = std::min(neutCarry_, std::max(0.0, (qi - qe) / p.macroWeight));
+            pn.neutRate = neutCarry_ > 0.0 ? static_cast<int>(neutCarry_) : 0;
             neutCarry_ -= pn.neutRate;
         }
-        particleMgr_.injectNeutralizerElectrons(electrons_, grid_, pn);
+        // Where the electrons start (see SimParams::neutX_mm / neutR_mm).
+        // The macro-electrons here are m_Xe/100, ~2400x heavier than real
+        // ones: at 2-5 eV they move ~0.01-0.02 mm per ns, slower than the beam
+        // ions, where real electrons cross the plume in a few ns. Emitted
+        // on one plane they pile up there as a virtual cathode 15-30 V
+        // below the beam, fall into it with far more energy than its ~5 V
+        // radial well and spread uniformly over the cell. So by default
+        // (auto Z) they are emitted along the beam, at the positions of
+        // beam ions downstream of the grids: the distribution fast real
+        // electrons set up within a few ns. With an explicit Z they start
+        // on that plane, at the transverse positions of the ions near it
+        // (auto radius) or uniformly over the given disc.
+        std::vector<Vec3> sites;
+        if (pn.neutRate > 0 && (p.neutX_mm <= 0.0 || p.neutR_mm <= 0.0)) {
+            const double zE = lastGridExitZ(p);
+            const bool volume = p.neutX_mm <= 0.0;
+            const double half = 5.0 * grid_.dz;
+            for (size_t i = 0; i < ions_.count; i++) {
+                if (!ions_.alive[i] || ions_.species[i] != Species::Ion) continue;
+                const double z = ions_.z[i];
+                if (volume ? (z > zE + grid_.dz && z < grid_.Lz)
+                           : std::abs(z - np.z_mm) <= half)
+                    sites.emplace_back(ions_.x[i], ions_.y[i], volume ? z : np.z_mm);
+            }
+            // Explicit plane the beam front has not reached yet: emit at
+            // the beam's transverse positions downstream of the grids.
+            if (sites.empty() && !volume)
+                for (size_t i = 0; i < ions_.count; i++)
+                    if (ions_.alive[i] && ions_.species[i] == Species::Ion && ions_.z[i] > zE)
+                        sites.emplace_back(ions_.x[i], ions_.y[i], np.z_mm);
+        }
+        particleMgr_.injectNeutralizerElectrons(electrons_, grid_, pn, &sites);
     }
 
     // ── B. Accumulate charge density ───────────────────────────────────
@@ -151,11 +199,24 @@ bool Simulator3D::step(const SimParams& params) {
     }
 
     // ── E. Hit detection & removal ─────────────────────────────────────
-    // Beam-ion charge leaving through the downstream face (for the
-    // current-balanced neutralizer).
-    ionExitWeight_ = 0.0;
-    for (size_t i = 0; i < ions_.count; i++)
-        if (ions_.alive[i] && ions_.z[i] > grid_.Lz) ionExitWeight_ += ions_.weight[i];
+    // Extracted beam current for the current-balanced neutralizer: net ion
+    // weight that crossed the last grid's exit plane this step (z before
+    // the push is z - vz dt). Measuring it at the grids rather than at
+    // z = Lz starts emission as soon as the beam leaves the optics, and the
+    // electrons emitted then match the ion charge entering the plume.
+    {
+        const double zE = params.grids.empty() ? grid_.Lz : lastGridExitZ(params);
+        const double dzPerV = dt_ * 1000.0;   // m/s -> mm per step
+        double w = 0.0;
+        #pragma omp parallel for reduction(+:w) schedule(static)
+        for (int i = 0; i < static_cast<int>(ions_.count); i++) {
+            if (!ions_.alive[i]) continue;
+            const double z1 = ions_.z[i], z0 = z1 - ions_.vz[i] * dzPerV;
+            if (z0 < zE && z1 >= zE) w += ions_.weight[i];
+            else if (z0 >= zE && z1 < zE) w -= ions_.weight[i];
+        }
+        ionExitWeight_ = w;
+    }
     auto ionHits = particleMgr_.removeDeadParticles(ions_, grid_, M_XE, dt_, true);
     auto electronHits = particleMgr_.removeDeadParticles(electrons_, grid_, M_ELECTRON, dt_, true);
 
@@ -194,6 +255,16 @@ bool Simulator3D::step(const SimParams& params) {
     return remeshed;
 }
 
+double Simulator3D::lastGridExitZ(const SimParams& params) {
+    if (params.grids.empty()) return 0.0;
+    double z = params.firstGridZ_mm;
+    for (size_t i = 0; i < params.grids.size(); i++) {
+        z += params.grids[i].thickness_mm;
+        if (i + 1 < params.grids.size()) z += params.grids[i].gap_mm;
+    }
+    return z;
+}
+
 Simulator3D::NeutralizerPlacement
 Simulator3D::resolveNeutralizer(const SimParams& params, const Grid3D& grid) {
     NeutralizerPlacement out;
@@ -203,15 +274,7 @@ Simulator3D::resolveNeutralizer(const SimParams& params, const Grid3D& grid) {
         char b[32]; std::snprintf(b, sizeof b, "%.3g", v * s); return std::string(b);
     };
 
-    // Exit face of the last grid (same convention as updatePlumeModel).
-    double zExit = 0.0;
-    if (!params.grids.empty()) {
-        zExit = params.firstGridZ_mm;
-        for (size_t i = 0; i < params.grids.size(); i++) {
-            zExit += params.grids[i].thickness_mm;
-            if (i + 1 < params.grids.size()) zExit += params.grids[i].gap_mm;
-        }
-    }
+    const double zExit = lastGridExitZ(params);
 
     // Allowed plane: one cell past the grids to one cell inside z = Lz.
     const double zMax = grid.Lz - grid.dz;

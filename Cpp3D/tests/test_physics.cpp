@@ -743,9 +743,13 @@ int main() {
     });
 
     // Current-balanced neutralizer with a floating plume: electrons are
-    // emitted at the beam current, drift upstream from the injection plane
-    // into the beam and neutralise most of the downstream ion charge. (With
-    // a 0 V downstream face the accel-grid field sweeps them out instead.)
+    // emitted at the extracted beam current (net ion flux through the last
+    // grid's exit plane), so emission starts before the beam front reaches
+    // z = Lz; with the auto radius they start inside the beam, drift
+    // upstream from the injection plane and neutralise most of the
+    // downstream ion charge, concentrated on the beam rather than spread
+    // over the cell. (With a 0 V downstream face the accel-grid field sweeps
+    // them out instead.)
     run("Current-balanced neutralizer mixes with the beam", [] {
         SimParams p;
         p.Lx = p.Ly = 2.0; p.Lz = 6.0; p.dx = p.dy = p.dz = 0.1;
@@ -759,7 +763,25 @@ int main() {
         check(sim.getGrid().downstreamNeumann, "downstream boundary floats with a neutralizer");
         const double zExit = p.firstGridZ_mm + 0.5 + 1.0 + 1.0;
         const double zInj = Simulator3D::resolveNeutralizer(p, sim.getGrid()).z_mm;
-        for (int k = 0; k < 600; k++) sim.step(p);
+        // Emission tracks the beam leaving the grids, not the far face.
+        bool checkedFront = false;
+        double crossed = 0.0;
+        for (int k = 0; k < 600; k++) {
+            sim.step(p);
+            crossed += sim.getBeamExitWeight();
+            if (checkedFront) continue;
+            double zFront = 0.0;
+            const auto& I = sim.getIons();
+            for (size_t j = 0; j < I.count; j++) if (I.alive[j]) zFront = std::max(zFront, I.z[j]);
+            if (zFront > zExit + 1.0) {
+                checkedFront = true;
+                check(zFront < p.Lz - 0.5, "beam front still inside the domain", zFront, p.Lz - 0.5);
+                check(crossed > 0.0, "beam current measured at the grid exit", crossed, 0.0);
+                check(sim.getElectronCount() > 0, "electrons emitted before ions reach z = Lz",
+                      sim.getElectronCount(), 0);
+            }
+        }
+        check(checkedFront, "beam front passed the grid exit");
         double qi = 0, qe = 0, ze = 0, ne = 0;
         const auto& I = sim.getIons(); const auto& E = sim.getElectrons();
         for (size_t k = 0; k < I.count; k++) if (I.alive[k] && I.z[k] > zExit) qi += I.weight[k];
@@ -767,7 +789,38 @@ int main() {
         std::printf("    (downstream e-/ion charge %.0f%%, mean electron z %.2f mm, injected at %.2f mm)\n",
                     qi > 0 ? 100 * qe / qi : 0.0, ne > 0 ? ze / ne : 0.0, zInj);
         check(qi > 0 && qe / qi > 0.5, "electrons neutralise most of the downstream ion charge", qi > 0 ? qe / qi : 0, 0.5);
-        check(ne > 0 && ze / ne < zInj - 0.3, "electrons drift upstream from the injection plane", ne > 0 ? ze / ne : 0, zInj - 0.3);
+        check(ne > 0 && ze / ne < zInj - 0.3, "electrons fill the beam upstream of the auto plane", ne > 0 ? ze / ne : 0, zInj - 0.3);
+        // No electron backstreaming: the accel grid's barrier holds them.
+        double back = 0;
+        for (size_t k = 0; k < E.count; k++)
+            if (E.alive[k] && E.z[k] < zExit - accel.thickness_mm) back += E.weight[k];
+        check(qe > 0 && back / qe < 0.05, "no electron backstreaming past the accel grid", qe > 0 ? back / qe : 1, 0.05);
+        // Radial concentration: share of downstream electrons within the
+        // accel aperture radius, vs a uniform spread and vs the same run
+        // with plane injection uniformly over the cell (explicit Z and R),
+        // which stays close to uniform.
+        const double rA = accel.hole_radius_mm, cx = 0.5 * p.Lx, cy = 0.5 * p.Ly;
+        auto shareInBeam = [&](const ParticleArray& A) {
+            double in = 0, all = 0;
+            for (size_t k = 0; k < A.count; k++)
+                if (A.alive[k] && A.z[k] > zExit) {
+                    all++;
+                    if (std::hypot(A.x[k] - cx, A.y[k] - cy) < rA) in++;
+                }
+            return all > 0 ? in / all : 0.0;
+        };
+        const double fe = shareInBeam(E), fi = shareInBeam(I);
+        SimParams q = p;
+        q.neutX_mm = zInj; q.neutR_mm = 0.5 * p.Lx;
+        Simulator3D simPlane;
+        simPlane.buildDomain(q);
+        for (int k = 0; k < 600; k++) simPlane.step(q);
+        const double fePlane = shareInBeam(simPlane.getElectrons());
+        const double uniform = PI * rA * rA / (p.Lx * p.Ly);
+        std::printf("    (within r < %.1f mm: electrons %.0f%% (plane injection %.0f%%), ions %.0f%%, uniform %.0f%%)\n",
+                    rA, 100 * fe, 100 * fePlane, 100 * fi, 100 * uniform);
+        check(fe > 1.5 * uniform, "electrons concentrate on the beam", fe, 1.5 * uniform);
+        check(fe > fePlane + 0.05, "more than with plane injection over the cell", fe, fePlane + 0.05);
     });
 
     std::printf("\n%d checks, %d failures\n", g_checks, g_failures);

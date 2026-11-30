@@ -62,6 +62,11 @@ public:
     int getIteration() const { return iteration_; }
     double getTime() const { return iteration_ * dt_; }
 
+    // Exit face [mm] of the last grid (0 without grids).
+    static double lastGridExitZ(const SimParams& params);
+    // Net ion weight that crossed the last grid's exit plane last step.
+    double getBeamExitWeight() const { return ionExitWeight_; }
+
     // Diagnostics
     double getBeamDivergence(const SimParams& params) const;
     double getSaddlePointPotential(const SimParams& params) const;
@@ -124,7 +129,10 @@ private:
     // Update grid_.plume* from params and the current ion population.
     void updatePlumeModel(const SimParams& p);
 
-    double ionExitWeight_ = 0.0;  // ion weight that left through z = Lz last step
+    // Net ion weight that crossed the last grid's exit plane (downstream
+    // minus upstream) during the last step: the extracted beam current
+    // times dt, emitted by the current-balanced neutralizer.
+    double ionExitWeight_ = 0.0;
     double neutCarry_ = 0.0;      // fractional neutralizer macro-electrons
 };
 

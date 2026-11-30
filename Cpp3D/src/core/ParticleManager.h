@@ -23,9 +23,13 @@ public:
     void injectSourceElectrons(ParticleArray& electrons, const Grid3D& grid,
                                const SimParams& params);
 
-    // Inject neutralizer electrons
+    // Inject params.neutRate neutralizer electrons. Positions: drawn from
+    // `sites` (e.g. beam-ion positions) with a one-cell jitter when it is
+    // non-empty, else uniform over a disc of radius params.neutR_mm on the
+    // plane z = params.neutX_mm.
     void injectNeutralizerElectrons(ParticleArray& electrons, const Grid3D& grid,
-                                     const SimParams& params);
+                                     const SimParams& params,
+                                     const std::vector<Vec3>* sites = nullptr);
 
     // Accumulate charge density on grid from particles
     void accumulateCharge(ParticleArray& particles, Grid3D& grid,

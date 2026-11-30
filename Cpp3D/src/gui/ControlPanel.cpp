@@ -249,21 +249,25 @@ void ControlPanel::setupUI() {
     connect(comboNeutMode_, &QComboBox::currentIndexChanged, this,
             [this](int i) { spinNeutRate_->setEnabled(i == 2); });
 
-    row = createSpinRow("Electron Temp (eV):", spinNeutTemp_, 0.1, 50, 5.0, 0.5, 1);
+    row = createSpinRow("Electron Temp (eV):", spinNeutTemp_, 0.1, 50, 2.0, 0.5, 1);
     mainLay->addLayout(row);
 
     row = createSpinRow("Z position (mm):", spinNeutZ_, 0.0, 200, 0.0, 0.5, 2);
     spinNeutZ_->setSpecialValueText("Auto");
-    spinNeutZ_->setToolTip("Injection plane along the beam.\n"
-                           "Auto = 90% of the way from the last grid exit to the\n"
-                           "downstream face. Values outside that region are clamped\n"
-                           "(see the log after Build Domain).");
+    spinNeutZ_->setToolTip("Where neutralizer electrons are emitted.\n"
+                           "Auto = along the beam, at the beam ions downstream of the\n"
+                           "grids (the simulated electrons are ~2400x heavier than\n"
+                           "real ones, too slow to spread from one plane).\n"
+                           "A value > 0 emits on that plane; values outside the\n"
+                           "downstream region are clamped (see the log after Build).");
     mainLay->addLayout(row);
 
     row = createSpinRow("Radius (mm):", spinNeutR_, 0.0, 100, 0.0, 0.1, 2);
     spinNeutR_->setSpecialValueText("Auto");
-    spinNeutR_->setToolTip("Injection radius about the beam axis.\n"
-                           "Auto = domain half-width. Larger values are clamped.");
+    spinNeutR_->setToolTip("With an explicit Z position: emission radius about the\n"
+                           "beam axis. Auto = at the beam ions' transverse positions\n"
+                           "on that plane; a value > 0 emits uniformly over that disc\n"
+                           "(clamped to the domain half-width).");
     mainLay->addLayout(row);
 
     mainLay->addSpacing(10);

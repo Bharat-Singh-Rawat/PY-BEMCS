@@ -133,10 +133,11 @@ void SimulationView3D::setupPipeline() {
         pr->SetSpecular(0.55); pr->SetSpecularPower(50);
     }
     particleActor_ = vtkSmartPointer<vtkActor>::New();
+    electronActor_ = vtkSmartPointer<vtkActor>::New();
     sliceActor_ = vtkSmartPointer<vtkActor>::New();
     contourActor_ = vtkSmartPointer<vtkActor>::New();
     domainBoxActor_ = vtkSmartPointer<vtkActor>::New();
-    for (auto& a : {domainBoxActor_, gridActor_, sliceActor_, contourActor_, particleActor_}) {
+    for (auto& a : {domainBoxActor_, gridActor_, sliceActor_, contourActor_, particleActor_, electronActor_}) {
         a->SetVisibility(false);
         renderer_->AddActor(a);
     }
@@ -267,44 +268,66 @@ void SimulationView3D::colourElectrodes(const Grid3D& grid) {
 void SimulationView3D::updateParticles(const Simulator3D& sim) {
     const auto& ions = sim.getIons();
     const auto& elecs = sim.getElectrons();
-    const size_t maxRender = 60000;
+    // One sampling stride for both species, so the drawn green/blue density
+    // ratio is the real electron/ion ratio (macro-particles share a weight).
+    // Separate strides undersampled the downstream ions (most ions sit
+    // upstream of the grids) and let the electrons blanket the beam.
+    const size_t maxRender = 90000;
     size_t liveI = 0, liveE = 0;
     for (size_t i = 0; i < ions.count; i++) liveI += ions.alive[i] ? 1 : 0;
     for (size_t i = 0; i < elecs.count; i++) liveE += elecs.alive[i] ? 1 : 0;
-    const size_t stepI = std::max<size_t>(1, (liveI + maxRender - 1) / maxRender);
-    const size_t stepE = std::max<size_t>(1, (liveE + maxRender / 3 - 1) / (maxRender / 3));
+    const size_t stride = std::max<size_t>(1, (liveI + liveE + maxRender - 1) / maxRender);
+    const double dx = sim.getGrid().dx;
 
-    auto points = vtkSmartPointer<vtkPoints>::New();
-    auto colors = vtkSmartPointer<vtkUnsignedCharArray>::New();
-    colors->SetNumberOfComponents(4);
-    points->Allocate(static_cast<vtkIdType>(liveI / stepI + liveE / stepE + 16));
-    const unsigned char cIon[4] = {0, 122, 255, 235}, cCex[4] = {255, 45, 85, 255},
-                        cEl[4] = {52, 199, 89, 220};
-    size_t k = 0;
-    for (size_t i = 0; i < ions.count; i++) {
-        if (!ions.alive[i]) continue;
-        if (k++ % stepI) continue;
-        points->InsertNextPoint(ions.x[i], ions.y[i], ions.z[i]);
-        colors->InsertNextTypedTuple(ions.species[i] == Species::CEX_Ion ? cCex : cIon);
-    }
-    k = 0;
-    for (size_t i = 0; i < elecs.count; i++) {
-        if (!elecs.alive[i]) continue;
-        if (k++ % stepE) continue;
-        points->InsertNextPoint(elecs.x[i], elecs.y[i], elecs.z[i]);
-        colors->InsertNextTypedTuple(cEl);
-    }
-    auto poly = vtkSmartPointer<vtkPolyData>::New();
-    poly->SetPoints(points);
-    poly->GetPointData()->SetScalars(colors);
+    auto makeMapper = [](vtkPoints* pts, vtkUnsignedCharArray* cols, double scale) {
+        auto poly = vtkSmartPointer<vtkPolyData>::New();
+        poly->SetPoints(pts);
+        poly->GetPointData()->SetScalars(cols);
+        auto mapper = vtkSmartPointer<vtkPointGaussianMapper>::New();
+        mapper->SetInputData(poly);
+        mapper->SetScaleFactor(scale);   // world units: crisp at any zoom / DPI
+        mapper->SetColorModeToDirectScalars();
+        mapper->SetScalarModeToUsePointData();
+        mapper->EmissiveOff();
+        return mapper;
+    };
 
-    auto mapper = vtkSmartPointer<vtkPointGaussianMapper>::New();
-    mapper->SetInputData(poly);
-    mapper->SetScaleFactor(0.45 * sim.getGrid().dx);   // world units: crisp at any zoom / DPI
-    mapper->SetColorModeToDirectScalars();
-    mapper->SetScalarModeToUsePointData();
-    mapper->EmissiveOff();
-    particleActor_->SetMapper(mapper);
+    // Ions: blue beam, red CEX
+    {
+        auto points = vtkSmartPointer<vtkPoints>::New();
+        auto colors = vtkSmartPointer<vtkUnsignedCharArray>::New();
+        colors->SetNumberOfComponents(4);
+        points->Allocate(static_cast<vtkIdType>(liveI / stride + 16));
+        const unsigned char cIon[4] = {0, 122, 255, 235}, cCex[4] = {255, 45, 85, 255};
+        size_t k = 0;
+        for (size_t i = 0; i < ions.count; i++) {
+            if (!ions.alive[i]) continue;
+            if (k++ % stride) continue;
+            points->InsertNextPoint(ions.x[i], ions.y[i], ions.z[i]);
+            colors->InsertNextTypedTuple(ions.species[i] == Species::CEX_Ion ? cCex : cIon);
+        }
+        particleActor_->SetMapper(makeMapper(points, colors, 0.45 * dx));
+    }
+
+    // Electrons: smaller, saturated green dots in their own actor, so they
+    // stay visible inside the blue beam without hiding it. (Alpha < 255
+    // keeps the splats translucent: an opaque vtkPointGaussianMapper draws
+    // hard-edged squares.)
+    {
+        auto points = vtkSmartPointer<vtkPoints>::New();
+        auto colors = vtkSmartPointer<vtkUnsignedCharArray>::New();
+        colors->SetNumberOfComponents(4);
+        points->Allocate(static_cast<vtkIdType>(liveE / stride + 16));
+        const unsigned char cEl[4] = {20, 200, 60, 235};
+        size_t k = 0;
+        for (size_t i = 0; i < elecs.count; i++) {
+            if (!elecs.alive[i]) continue;
+            if (k++ % stride) continue;
+            points->InsertNextPoint(elecs.x[i], elecs.y[i], elecs.z[i]);
+            colors->InsertNextTypedTuple(cEl);
+        }
+        electronActor_->SetMapper(makeMapper(points, colors, 0.3 * dx));
+    }
 }
 
 void SimulationView3D::updateSlice(const Grid3D& grid) {
@@ -436,6 +459,7 @@ void SimulationView3D::refresh() {
 
     if (showParticles_) updateParticles(*sim_);
     particleActor_->SetVisibility(showParticles_);
+    electronActor_->SetVisibility(showParticles_);
 
     // Damage lives on the electrodes (coloured surface), not on a slice.
     const bool showSlice = showPotential_ || showTemperature_;

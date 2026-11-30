@@ -187,6 +187,25 @@ if(USE_OCCT)
     target_link_libraries(${PROJECT_NAME} PRIVATE ${BEMCS_OCCT_LIBS})
 endif()
 
+# ── GUI harness (developer tool): drives the real MainWindow and saves the
+# 3D view to PNG. Off by default; see tests/gui_harness.cpp.
+option(BUILD_GUI_HARNESS "Build the GUI screenshot harness" OFF)
+if(BUILD_GUI_HARNESS AND USE_VTK)
+    add_executable(bemcs_gui_harness tests/gui_harness.cpp ${GUI_SOURCES} resources/pybemcs.qrc)
+    target_include_directories(bemcs_gui_harness PRIVATE ${CMAKE_SOURCE_DIR}/src)
+    target_compile_definitions(bemcs_gui_harness PRIVATE PYBEMCS_VERSION="${PYBEMCS_VERSION}")
+    target_link_libraries(bemcs_gui_harness PRIVATE bemcs_core bemcs_geometry Eigen3::Eigen
+        Qt6::Widgets Qt6::OpenGLWidgets ${VTK_LIBRARIES})
+    if(USE_OPENMP)
+        target_link_libraries(bemcs_gui_harness PRIVATE OpenMP::OpenMP_CXX)
+    endif()
+    if(USE_OCCT)
+        target_include_directories(bemcs_gui_harness PRIVATE ${OpenCASCADE_INCLUDE_DIR})
+        target_link_libraries(bemcs_gui_harness PRIVATE ${BEMCS_OCCT_LIBS})
+    endif()
+    vtk_module_autoinit(TARGETS bemcs_gui_harness MODULES ${VTK_LIBRARIES})
+endif()
+
 # ── Install ──────────────────────────────────────────────────────────────────
 # Windows: also copy the DLLs the application needs from the dependency
 # prefix (e.g. a conda env's Library/bin) next to the executable, so the

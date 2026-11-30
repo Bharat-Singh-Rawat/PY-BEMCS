@@ -19,15 +19,17 @@ In 2.0.0, neutralizer electrons never reached the beam:
 Changes:
 - New **Mode** selector in the Neutralizer section:
   - **Off (plume fluid):** the default, unchanged from 2.0.0. Downstream electrons are a Boltzmann fluid and are not drawn as particles.
-  - **Match beam current:** particle electrons are emitted at the beam-ion current leaving the domain, as a real neutralizer does. They drift upstream into the beam and neutralise about 90% of the downstream ion charge.
+  - **Match beam current:** particle electrons are emitted at the extracted beam current (net ion flux through the last grid's exit plane), as a real neutralizer does, so they appear as soon as the beam leaves the grids. Emission stops while the plume already holds more electron than ion charge (space-charge limit). They neutralise about 90-100% of the downstream ion charge.
   - **Fixed rate:** a fixed number of macro-electrons per step, as in 2.0.0.
 - With a particle neutralizer, the downstream boundary floats and the plume fluid is switched off, so the beam is not neutralised twice. Set the mode before **Build Domain**; the log warns if you change it afterwards.
-- The injection plane defaults to 90% of the way from the last grid's exit face to the downstream boundary, and the radius to the domain half-width. New **Z position** and **Radius** controls (0 = Auto). Values outside the domain are clamped, and the log reports the placement.
+- By default (**Z position** = Auto) electrons are emitted along the beam, at the positions of the beam ions downstream of the grids. The simulated electrons are m_Xe/100, about 2400 times heavier than real ones and slower than the beam ions; emitted on a single plane they piled up there and spread evenly over the cell instead of following the beam, which real electrons do within a few nanoseconds. An explicit Z emits on that plane, into the beam (Radius = Auto) or uniformly over the given radius. Values outside the domain are clamped, and the log reports the placement.
+- Neutralizer electron temperature now defaults to 2 eV (neutralizer plumes are 1-3 eV; same as the plume-fluid default).
+- 3D view: ions and electrons are sampled at the same rate, so the drawn green/blue ratio matches the real one, and electrons are drawn as smaller dots in their own layer so they show inside the beam instead of covering it.
 
 ### About dialog version
 The About dialog showed version 1.0.0 in 2.0.0. The version now comes from the build (the release tag in CI).
 
-New physics tests: neutralizer placement and clamping; current-balanced neutralizer mixing with the beam.
+New physics tests: neutralizer placement and clamping; current-balanced neutralizer (emission before the beam reaches the far face, charge balance, concentration on the beam, no backstreaming).
 
 ## Citation
 Rawat, B. S. and Magrin, N., *Python Beam Extraction and Monte Carlo Simulator (PY-BEMCS)*, GitHub (2026), https://github.com/Bharat-Singh-Rawat/PY-BEMCS

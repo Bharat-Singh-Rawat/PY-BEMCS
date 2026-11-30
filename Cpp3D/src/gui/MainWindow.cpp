@@ -300,14 +300,19 @@ void MainWindow::onBuildDomain() {
     if (currentParams_.neutralizerOn()) {
         const auto np = Simulator3D::resolveNeutralizer(currentParams_, simulator_.getGrid());
         const double s = currentParams_.dimScaleFactor > 0.0 ? currentParams_.dimScaleFactor : 1.0;
-        logMessage(QString("Neutralizer: %1 at z = %2 mm, r = %3 mm%4; "
-                           "downstream boundary floating, plume fluid off")
-                       .arg(currentParams_.neutCurrentBalance
-                                ? QString("emitting the beam current")
-                                : QString("%1 e-/step").arg(currentParams_.neutRate))
-                       .arg(np.z_mm * s, 0, 'f', 2)
-                       .arg(np.r_mm * s, 0, 'f', 2)
-                       .arg(currentParams_.neutX_mm <= 0.0 ? " (auto)" : ""));
+        const QString rate = currentParams_.neutCurrentBalance
+                                 ? QString("emitting the extracted beam current")
+                                 : QString("%1 e-/step").arg(currentParams_.neutRate);
+        QString where;
+        if (currentParams_.neutX_mm <= 0.0)
+            where = "along the beam downstream of the grids";
+        else if (currentParams_.neutR_mm <= 0.0)
+            where = QString("at z = %1 mm, into the beam").arg(np.z_mm * s, 0, 'f', 2);
+        else
+            where = QString("at z = %1 mm, r = %2 mm")
+                        .arg(np.z_mm * s, 0, 'f', 2).arg(np.r_mm * s, 0, 'f', 2);
+        logMessage(QString("Neutralizer: %1 %2; downstream boundary floating, plume fluid off")
+                       .arg(rate, where));
         if (!np.warning.empty())
             logMessage("WARNING: " + QString::fromStdString(np.warning));
     }
