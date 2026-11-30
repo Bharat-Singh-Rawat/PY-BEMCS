@@ -22,6 +22,7 @@ option(USE_VTK       "Enable VTK 3D visualization"        ON)
 option(USE_OCCT      "Enable OpenCASCADE STEP import"     ON)
 option(BUILD_GUI     "Build the Qt desktop application"   ON)
 option(BUILD_TESTS   "Build the physics validation tests" ON)
+option(BUILD_GUI_HARNESS "Build the GUI screenshot harnesses (developer tools)" OFF)
 
 # ── OpenMP ───────────────────────────────────────────────────────────────────
 if(USE_OPENMP)
@@ -187,23 +188,28 @@ if(USE_OCCT)
     target_link_libraries(${PROJECT_NAME} PRIVATE ${BEMCS_OCCT_LIBS})
 endif()
 
-# ── GUI harness (developer tool): drives the real MainWindow and saves the
-# 3D view to PNG. Off by default; see tests/gui_harness.cpp.
-option(BUILD_GUI_HARNESS "Build the GUI screenshot harness" OFF)
+# ── GUI harnesses (developer tools, off by default): drive the real
+# MainWindow and save views to PNG. tests/gui_harness.cpp captures the main
+# 3D view (particles); tests/gui_heatmap_harness.cpp the sputter/thermal docks.
 if(BUILD_GUI_HARNESS AND USE_VTK)
-    add_executable(bemcs_gui_harness tests/gui_harness.cpp ${GUI_SOURCES} resources/pybemcs.qrc)
-    target_include_directories(bemcs_gui_harness PRIVATE ${CMAKE_SOURCE_DIR}/src)
-    target_compile_definitions(bemcs_gui_harness PRIVATE PYBEMCS_VERSION="${PYBEMCS_VERSION}")
-    target_link_libraries(bemcs_gui_harness PRIVATE bemcs_core bemcs_geometry Eigen3::Eigen
+  foreach(_h bemcs_gui_harness:gui_harness gui_heatmap_harness:gui_heatmap_harness)
+    string(REPLACE ":" ";" _hp "${_h}")
+    list(GET _hp 0 _tgt)
+    list(GET _hp 1 _src)
+    add_executable(${_tgt} tests/${_src}.cpp ${GUI_SOURCES} resources/pybemcs.qrc)
+    target_include_directories(${_tgt} PRIVATE ${CMAKE_SOURCE_DIR}/src)
+    target_compile_definitions(${_tgt} PRIVATE PYBEMCS_VERSION="${PYBEMCS_VERSION}")
+    target_link_libraries(${_tgt} PRIVATE bemcs_core bemcs_geometry Eigen3::Eigen
         Qt6::Widgets Qt6::OpenGLWidgets ${VTK_LIBRARIES})
     if(USE_OPENMP)
-        target_link_libraries(bemcs_gui_harness PRIVATE OpenMP::OpenMP_CXX)
+        target_link_libraries(${_tgt} PRIVATE OpenMP::OpenMP_CXX)
     endif()
     if(USE_OCCT)
-        target_include_directories(bemcs_gui_harness PRIVATE ${OpenCASCADE_INCLUDE_DIR})
-        target_link_libraries(bemcs_gui_harness PRIVATE ${BEMCS_OCCT_LIBS})
+        target_include_directories(${_tgt} PRIVATE ${OpenCASCADE_INCLUDE_DIR})
+        target_link_libraries(${_tgt} PRIVATE ${BEMCS_OCCT_LIBS})
     endif()
-    vtk_module_autoinit(TARGETS bemcs_gui_harness MODULES ${VTK_LIBRARIES})
+    vtk_module_autoinit(TARGETS ${_tgt} MODULES ${VTK_LIBRARIES})
+  endforeach()
 endif()
 
 # ── Install ──────────────────────────────────────────────────────────────────
