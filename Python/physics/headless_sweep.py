@@ -372,7 +372,7 @@ def run_single_sweep_scenario_worker(payload: dict) -> dict:
     last_tracked_iter = -1
     last_valid_div = 0.0
     last_valid_div_mid = 0.0
-    eff_extract_limit = 100000
+    eff_extract_limit = 300000
 
     init_state = {
         "status": "running",

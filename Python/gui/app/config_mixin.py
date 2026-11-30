@@ -118,9 +118,12 @@ class ConfigMixin:
         self._user_overrode_Ly = False
 
         x_exit = _auto_gap + (0.38 + 0.64) + (0.38 + 0.64) + 0.38
-        auto_neut_x = round(x_exit + 0.9 * (auto_Lx - x_exit), 3)
-        self._last_auto_neut_x = auto_neut_x
-        self.inputs["neut_x"].setValue(auto_neut_x)
+        auto_neut_dist = round(0.9 * max(0.0, auto_Lx - x_exit), 3)
+        self._last_auto_neut_x = auto_neut_dist
+        if hasattr(self, 'chk_neut_mid_plume'):
+            self.chk_neut_mid_plume.setChecked(False)
+        self.inputs["neut_x"].setEnabled(True)
+        self.inputs["neut_x"].setValue(auto_neut_dist)
 
         self.lbl_status.setText("Status: No config.json found — using default values.")
 
@@ -301,25 +304,61 @@ class ConfigMixin:
         self.inputs["inj_y_length_mm"].setValue(screen_r)
         self.inputs["inj_y_length_mm"].blockSignals(False)
 
+    def _get_current_x_exit_and_Lx(self):
+        """Return (x_exit_mm, Lx_mm) from built simulator or current UI inputs."""
+        if (
+            hasattr(self, 'sim')
+            and hasattr(self.sim, 'grid_x_ends')
+            and self.sim.grid_x_ends
+            and hasattr(self.sim, 'Lx')
+            and self.sim.Lx > 0
+        ):
+            return float(self.sim.grid_x_ends[-1]), float(self.sim.Lx)
+
+        upstream = self.inputs["upstream_gap_mm"].value() if hasattr(self, 'inputs') and "upstream_gap_mm" in self.inputs else 0.0
+        grids = getattr(self, 'grid_widgets', [])
+        if grids:
+            x_exit = upstream + sum(gw["t"].value() + gw["gap"].value() for gw in grids[:-1]) + grids[-1]["t"].value()
+        else:
+            x_exit = 0.0
+        auto_Lx, _ = self.compute_grid_domain_size() if hasattr(self, 'compute_grid_domain_size') else (20.0, 3.0)
+        Lx = float(getattr(self, 'adv_params', {}).get('Lx', auto_Lx))
+        return float(x_exit), float(Lx)
+
+    def _on_neut_mid_plume_toggled(self, state):
+        """Enable/disable manual neutralizer distance and snap to mid-plume when checked."""
+        is_mid = bool(state)
+        if hasattr(self, 'inputs') and "neut_x" in self.inputs:
+            self.inputs["neut_x"].setEnabled(not is_mid)
+            if is_mid:
+                x_exit, Lx = self._get_current_x_exit_and_Lx()
+                mid_dist = round(max(0.0, 0.5 * (Lx - x_exit)), 3)
+                self._last_auto_neut_x = mid_dist
+                self.inputs["neut_x"].blockSignals(True)
+                self.inputs["neut_x"].setValue(mid_dist)
+                self.inputs["neut_x"].blockSignals(False)
+
     def _on_neut_match_toggled(self, state):
         """Enable or disable manual neutralizer injection rate when matched to ion rate."""
         is_matched = bool(state)
         self.inputs["neut_rate"].setEnabled(not is_matched)
 
     def _validate_neut_x(self):
-        """Warn and clamp neutralizer x position to Lx if it is settled outside the domain."""
+        """Warn and clamp neutralizer distance from last grid exit to [0, Lx - x_exit]."""
         if hasattr(self, 'sim') and hasattr(self.sim, 'Lx') and self.sim.Lx > 0:
+            x_exit = float(self.sim.grid_x_ends[-1]) if getattr(self.sim, 'grid_x_ends', None) else 0.0
+            max_dist = max(0.0, float(self.sim.Lx) - x_exit)
             val = self.inputs["neut_x"].value()
-            if val > self.sim.Lx or val < 0.0:
+            if val > max_dist or val < 0.0:
                 if getattr(self, 'isVisible', lambda: False)():
                     QMessageBox.warning(
                         self,
                         "Neutralizer Warning",
-                        f"Neutralizer axial position (x = {val:.3f} mm) is settled outside the x-domain [0, {self.sim.Lx:.3f} mm].\n\n"
-                        f"Setting position to x = Lx ({self.sim.Lx:.3f} mm)."
+                        f"Neutralizer distance from last grid exit (Δx = {val:.3f} mm) is outside [0, {max_dist:.3f} mm].\n\n"
+                        f"Setting distance to {max_dist:.3f} mm (x = Lx)."
                     )
                 self.inputs["neut_x"].blockSignals(True)
-                self.inputs["neut_x"].setValue(round(self.sim.Lx, 3))
+                self.inputs["neut_x"].setValue(round(max_dist, 3))
                 self.inputs["neut_x"].blockSignals(False)
                 self._last_auto_neut_x = -999.0
 
@@ -602,20 +641,38 @@ class ConfigMixin:
             self.adv_params["Ly"] = auto_Ly
             self._user_overrode_Ly = False
 
-        # Neutralizer axial distance (x):
-        if "neut_x" in neut or "neut_x" in adv:
+        # Neutralizer axial distance from last grid exit:
+        neut_mid = bool(neut.get("neut_mid_plume", False))
+        if hasattr(self, 'chk_neut_mid_plume'):
+            self.chk_neut_mid_plume.blockSignals(True)
+            self.chk_neut_mid_plume.setChecked(neut_mid)
+            self.chk_neut_mid_plume.blockSignals(False)
+        self.inputs["neut_x"].setEnabled(not neut_mid)
+
+        if grids:
+            upstream = self.inputs["upstream_gap_mm"].value()
+            x_exit = upstream + sum(g["t"] + g["gap"] for g in grids[:-1]) + grids[-1]["t"]
+        else:
+            x_exit = 0.0
+        plume_len = max(0.0, self.adv_params.get("Lx", auto_Lx) - x_exit)
+
+        if neut_mid:
+            mid_dist = round(0.5 * plume_len, 3)
+            self.inputs["neut_x"].setValue(mid_dist)
+            self._last_auto_neut_x = mid_dist
+        elif "neut_dist_from_exit" in neut:
+            val_dist = max(0.0, float(neut["neut_dist_from_exit"]))
+            self.inputs["neut_x"].setValue(val_dist)
+            self._last_auto_neut_x = -999.0
+        elif "neut_x" in neut or "neut_x" in adv:
             val_neut_x = float(neut.get("neut_x", adv.get("neut_x")))
-            self.inputs["neut_x"].setValue(val_neut_x)
+            val_dist = round(max(0.0, val_neut_x - x_exit), 3)
+            self.inputs["neut_x"].setValue(val_dist)
             self._last_auto_neut_x = -999.0
         else:
-            if grids:
-                upstream = self.inputs["upstream_gap_mm"].value()
-                x_exit = upstream + sum(g["t"] + g["gap"] for g in grids[:-1]) + grids[-1]["t"]
-                auto_neut_x = round(x_exit + 0.9 * (auto_Lx - x_exit), 3)
-            else:
-                auto_neut_x = round(auto_Lx - 0.5, 3)
-            self.inputs["neut_x"].setValue(auto_neut_x)
-            self._last_auto_neut_x = auto_neut_x
+            auto_dist = round(0.9 * plume_len, 3) if grids else round(max(0.0, auto_Lx - 0.5), 3)
+            self.inputs["neut_x"].setValue(auto_dist)
+            self._last_auto_neut_x = auto_dist
 
         cfg_name = getattr(self, "current_config_name", "config.json")
         self.lbl_status.setText(f"Loaded {cfg_name} | {len(grids)} grids")
@@ -774,11 +831,15 @@ class ConfigMixin:
         # 7. Neutralizer
         neut_rate_val = inputs["neut_rate"].value() if "neut_rate" in inputs else 30.0
         neut_rate_num = int(neut_rate_val) if neut_rate_val == int(neut_rate_val) else float(neut_rate_val)
+        x_exit, _ = self._get_current_x_exit_and_Lx() if hasattr(self, '_get_current_x_exit_and_Lx') else (0.0, 20.0)
+        neut_dist_val = float(inputs["neut_x"].value()) if "neut_x" in inputs else 0.0
         cfg["neutralizer"] = {
             "neut_rate": neut_rate_num,
             "neut_match_ion": bool(self.chk_neut_match_ion.isChecked()) if hasattr(self, "chk_neut_match_ion") else False,
+            "neut_mid_plume": bool(self.chk_neut_mid_plume.isChecked()) if hasattr(self, "chk_neut_mid_plume") else False,
             "Te": float(inputs["Te"].value()) if "Te" in inputs else 2.0,
-            "neut_x": float(inputs["neut_x"].value()) if "neut_x" in inputs else 10.0,
+            "neut_dist_from_exit": neut_dist_val,
+            "neut_x": round(x_exit + neut_dist_val, 3),
             "neut_r": float(inputs["neut_r"].value()) if "neut_r" in inputs else 1.5
         }
 
@@ -957,6 +1018,12 @@ class ConfigMixin:
         params["rf_freq"] = self.spin_rf_freq.value()
         params["rf_amp"] = self.spin_rf_amp.value()
         params["neut_match_ion"] = self.chk_neut_match_ion.isChecked()
+        params["neut_mid_plume"] = bool(getattr(self, "chk_neut_mid_plume", None) and self.chk_neut_mid_plume.isChecked())
+        x_exit_cur, Lx_cur = self._get_current_x_exit_and_Lx() if hasattr(self, '_get_current_x_exit_and_Lx') else (0.0, 20.0)
+        if params["neut_mid_plume"]:
+            params["neut_x"] = 0.5 * (x_exit_cur + Lx_cur)
+        elif 'neut_x' in self.inputs:
+            params["neut_x"] = x_exit_cur + float(self.inputs["neut_x"].value())
         params["pitch_mm"] = getattr(self, "pitch_mm", 0.0)
 
         grids = []

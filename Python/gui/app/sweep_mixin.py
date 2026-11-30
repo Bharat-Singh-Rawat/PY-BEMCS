@@ -479,6 +479,7 @@ class SweepMixin:
             "combo_sweep_scenario",
             "btn_stop_sweep",
             "btn_resume_sweep",
+            "btn_build_sweep_domain",
             "btn_exit_sweep",
             "lbl_build_domain_info",
             "lbl_beam_info",
@@ -638,6 +639,9 @@ class SweepMixin:
         self.is_sweep_active = False
         self._sweep_domain_built = False
         self._sweep_paused_current = False
+        self._single_scenario_beam_active = False
+        self._sweep_scenario_custom_params = {}
+        self._sweep_rebuilt_scenarios = set()
         self._sweep_base_params = copy.deepcopy(self.get_params()) if hasattr(self, 'get_params') else {}
         self._scenario_domain_cache = {}
         self._current_rendered_scenario_grid_idx = None
@@ -689,6 +693,9 @@ class SweepMixin:
             self.btn_stop_sweep.setVisible(False)
         if hasattr(self, 'btn_exit_sweep'):
             self.btn_exit_sweep.setVisible(True)
+        if hasattr(self, 'btn_build_sweep_domain'):
+            self.btn_build_sweep_domain.setVisible(True)
+            self.btn_build_sweep_domain.setEnabled(True)
         if hasattr(self, 'btn_toggle'):
             self.btn_toggle.setText("2. START BEAM")
         if hasattr(self, 'lbl_build_domain_info'):
@@ -705,27 +712,17 @@ class SweepMixin:
             )
 
     def _update_sweep_action_button_state(self):
-        """Update text, tooltip, and style of top-bar sweep action button (Start / Pause / Resume)."""
+        """Update text, tooltip, and style of top-bar sweep action button (Start / Pause / Resume) and Build sweep domain."""
         btn = getattr(self, 'btn_resume_sweep', None)
         if btn is None:
             return
 
         if getattr(self, 'sweep_config', None) is None:
             btn.setVisible(False)
+            if hasattr(self, 'btn_build_sweep_domain') and self.btn_build_sweep_domain is not None:
+                self.btn_build_sweep_domain.setVisible(False)
             return
 
-        # If sweep is armed but not started:
-        if getattr(self, 'sweep_mode_armed', False) and not getattr(self, 'is_sweep_active', False):
-            btn.setText("Start Sweep")
-            btn.setToolTip("Start parametric sweep simulation across all scenarios")
-            btn.setStyleSheet(
-                "background-color: #f0fdf4; color: #15803d; font-weight: bold; "
-                "border: 1px solid #86efac; border-radius: 4px; padding: 2px 8px; font-size: 11px;"
-            )
-            btn.setVisible(True)
-            return
-
-        # If sweep is running:
         is_parallel_running = (
             hasattr(self, 'parallel_sweep_worker')
             and self.parallel_sweep_worker is not None
@@ -737,7 +734,31 @@ class SweepMixin:
             and getattr(self, 'sim_isRunning', False)
             and not getattr(self, '_sweep_stopped', False)
             and not getattr(self, '_sweep_paused_current', False)
+            and not getattr(self, '_single_scenario_beam_active', False)
         )
+
+        btn_bsd = getattr(self, 'btn_build_sweep_domain', None)
+        if btn_bsd is not None:
+            btn_bsd.setVisible(True)
+            if is_parallel_running or is_sequential_running:
+                btn_bsd.setEnabled(False)
+            elif getattr(self, '_sweep_stopped', False):
+                btn_bsd.setEnabled(True)
+            elif getattr(self, '_sweep_domain_built', False):
+                btn_bsd.setEnabled(False)
+            else:
+                btn_bsd.setEnabled(True)
+
+        # If sweep is armed but not started:
+        if getattr(self, 'sweep_mode_armed', False) and not getattr(self, 'is_sweep_active', False):
+            btn.setText("Start Sweep")
+            btn.setToolTip("Start parametric sweep simulation across all scenarios")
+            btn.setStyleSheet(
+                "background-color: #f0fdf4; color: #15803d; font-weight: bold; "
+                "border: 1px solid #86efac; border-radius: 4px; padding: 2px 8px; font-size: 11px;"
+            )
+            btn.setVisible(True)
+            return
 
         if is_parallel_running or is_sequential_running:
             btn.setText("Pause Sweep")
@@ -757,6 +778,69 @@ class SweepMixin:
             "border: 1px solid #86efac; border-radius: 4px; padding: 2px 8px; font-size: 11px;"
         )
         btn.setVisible(True)
+
+    def build_sweep_domain(self, force=False):
+        """Build domain for the entire sweep using current left-panel parameters."""
+        if getattr(self, 'sweep_config', None) is None:
+            return False
+
+        if not force and self.is_simulation_running():
+            QMessageBox.warning(self, "Warning", "Stop the sweep before building")
+            return False
+
+        has_existing = (
+            bool(getattr(self, 'sweep_results', []))
+            or bool(getattr(self, '_sweep_status_dict', {}))
+            or bool(getattr(self, '_seq_scenario_histories', {}))
+            or bool(getattr(self, '_sweep_tracking_buffers', {}))
+            or getattr(self, '_sweep_domain_built', False)
+        )
+        if not force and has_existing:
+            if not (os.environ.get("QT_QPA_PLATFORM") == "offscreen" or os.environ.get("PYTEST_CURRENT_TEST")):
+                reply = QMessageBox.warning(
+                    self,
+                    "Attention",
+                    "Attention: doing so data will be lost",
+                    QMessageBox.Ok | QMessageBox.Cancel,
+                    QMessageBox.Cancel,
+                )
+                if reply != QMessageBox.Ok:
+                    return False
+
+        if hasattr(self, 'parallel_sweep_worker') and self.parallel_sweep_worker is not None:
+            worker = self.parallel_sweep_worker
+            self.parallel_sweep_worker = None
+            try:
+                worker.cancel()
+                worker.wait(2000)
+            except Exception:
+                pass
+
+        self.sweep_results = []
+        self._sweep_status_dict = {}
+        self._sweep_tracking_buffers = {}
+        self._seq_scenario_histories = {}
+        self._sweep_gif_histories = {}
+        self._sweep_recorded_frames = {}
+        self._sweep_recorded_particles = {}
+        self._sweep_scenario_custom_params = {}
+        self._sweep_rebuilt_scenarios = set()
+        self._scenario_domain_cache = {}
+        self._sweep_stopped = False
+        self._sweep_paused_current = False
+        self._single_scenario_beam_active = False
+
+        self.build_domain(force=True, _from_sweep_all=True)
+        self._sweep_base_params = copy.deepcopy(self.get_params()) if hasattr(self, 'get_params') else {}
+        self._sweep_domain_built = True
+
+        if hasattr(self, 'btn_build_sweep_domain') and self.btn_build_sweep_domain is not None:
+            self.btn_build_sweep_domain.setEnabled(False)
+        if hasattr(self, '_update_sweep_scenario_combo_items'):
+            self._update_sweep_scenario_combo_items()
+        if hasattr(self, 'lbl_status'):
+            self.lbl_status.setText("Sweep domain built for all scenarios. Click 'Start Sweep' or '2. START BEAM'.")
+        return True
 
     def is_domain_ready_for_sweep(self):
         """Check if domain has been built after configuring the sweep and has valid field data."""
@@ -806,6 +890,12 @@ class SweepMixin:
 
         if is_parallel_running:
             self._bg_live = None
+            self._single_scenario_beam_active = False
+            if hasattr(self, '_sim_worker') and self._sim_worker is not None and self._sim_worker.isRunning():
+                self._sim_worker.pause()
+            self.sim_isRunning = False
+            if hasattr(self, 'sweep_monitor_timer') and self.sweep_monitor_timer is not None:
+                self.sweep_monitor_timer.stop()
             self.parallel_sweep_worker.pause_all_scenarios()
             self._sweep_stopped = True
             self._pause_simulation_timer()
@@ -826,6 +916,7 @@ class SweepMixin:
             self._bg_live = None
             self.sim_isRunning = False
             self._sweep_paused_current = True
+            self._single_scenario_beam_active = False
             self._sweep_stopped = True
             if hasattr(self, '_sim_worker'):
                 self._sim_worker.pause()
@@ -880,9 +971,32 @@ class SweepMixin:
 
         # Case A: Parallel sweep worker running/paused
         if hasattr(self, 'parallel_sweep_worker') and self.parallel_sweep_worker is not None and self.parallel_sweep_worker.isRunning():
+            rebuilt_set = getattr(self, '_sweep_rebuilt_scenarios', set())
+            if rebuilt_set:
+                completed_indices = {
+                    r["scenario_idx"]
+                    for r in getattr(self, 'sweep_results', [])
+                    if isinstance(r, dict) and "scenario_idx" in r
+                }
+                remaining_indices = [i for i in range(1, total_scenarios + 1) if i not in completed_indices]
+                worker = self.parallel_sweep_worker
+                self.parallel_sweep_worker = None
+                try:
+                    worker.cancel()
+                    worker.wait(2000)
+                except Exception:
+                    pass
+                self._sweep_rebuilt_scenarios.clear()
+                if remaining_indices:
+                    import os
+                    n_cores = self.sweep_config.get("n_cores") or max(1, (os.cpu_count() or 16) // 2)
+                    self._start_parallel_sweep(self.sweep_config, n_cores, remaining_indices=remaining_indices)
+                    return
+
             self.is_sweep_active = True
             self._sweep_stopped = False
             self._sweep_paused_current = False
+            self._single_scenario_beam_active = False
             self._set_grid_edit_buttons_enabled(False)
             self.parallel_sweep_worker.set_active_view_scenario(scen_num)
             self.parallel_sweep_worker.resume_all_scenarios()
@@ -1001,6 +1115,7 @@ class SweepMixin:
         self.is_sweep_active = True
         self._sweep_stopped = False
         self._sweep_paused_current = False
+        self._single_scenario_beam_active = False
         self._set_grid_edit_buttons_enabled(False)
         self._get_sweep_scenario_timer().reset(start_running=True)
         self.sweep_scenario_start_wall_time = get_active_clock()
@@ -1023,6 +1138,9 @@ class SweepMixin:
         self._update_sweep_action_button_state()
         if hasattr(self, 'btn_exit_sweep'):
             self.btn_exit_sweep.setVisible(True)
+        if hasattr(self, 'btn_build_sweep_domain'):
+            self.btn_build_sweep_domain.setVisible(True)
+            self.btn_build_sweep_domain.setEnabled(True)
 
         if not getattr(self, 'sim_isRunning', False):
             self.sim_isRunning = True
@@ -1074,6 +1192,7 @@ class SweepMixin:
         self.is_sweep_active = True
         self.sweep_mode_armed = False
         self._sweep_paused_current = False
+        self._single_scenario_beam_active = False
         self._set_grid_edit_buttons_enabled(False)
         self._sweep_base_params = copy.deepcopy(self.get_params()) if hasattr(self, 'get_params') else {}
         self._scenario_domain_cache = {}
@@ -1162,6 +1281,9 @@ class SweepMixin:
             self.btn_stop_sweep.setVisible(False)
         if hasattr(self, 'btn_exit_sweep'):
             self.btn_exit_sweep.setVisible(True)
+        if hasattr(self, 'btn_build_sweep_domain'):
+            self.btn_build_sweep_domain.setVisible(True)
+            self.btn_build_sweep_domain.setEnabled(True)
 
         if hasattr(self, 'lbl_status'):
             self.lbl_status.setText(
@@ -1259,6 +1381,9 @@ class SweepMixin:
             self.btn_stop_sweep.setVisible(False)
         if hasattr(self, 'btn_exit_sweep'):
             self.btn_exit_sweep.setVisible(True)
+        if hasattr(self, 'btn_build_sweep_domain'):
+            self.btn_build_sweep_domain.setVisible(True)
+            self.btn_build_sweep_domain.setEnabled(True)
         if hasattr(self, 'btn_toggle'):
             self.btn_toggle.setText("PAUSE BEAM")
         self._update_sweep_action_button_state()
@@ -1281,6 +1406,7 @@ class SweepMixin:
         ]
 
         track_ptcls = bool(self.chk_track_ptcls.isChecked()) if hasattr(self, 'chk_track_ptcls') and self.chk_track_ptcls is not None else False
+        custom_params_map = copy.deepcopy(getattr(self, '_sweep_scenario_custom_params', {}))
         self.parallel_sweep_worker = ParallelSweepWorker(
             config,
             base_params,
@@ -1291,6 +1417,7 @@ class SweepMixin:
             existing_results=self.sweep_results,
             held_scenarios=held_indices,
             track_particles=track_ptcls,
+            custom_params_map=custom_params_map,
         )
 
         self.parallel_sweep_worker.progress_updated.connect(self._on_parallel_progress_updated)
@@ -1312,11 +1439,17 @@ class SweepMixin:
     def _on_sweep_monitor_tick(self):
         """Periodic tick to update dropdown labels and render active scenario view."""
         self._update_sweep_scenario_combo_items()
+        if getattr(self, '_sweep_stopped', False):
+            return
         if hasattr(self, 'combo_sweep_scenario') and self.combo_sweep_scenario is not None:
             active_idx = self.combo_sweep_scenario.currentIndex()
             if active_idx >= 0:
-                self._update_toggle_btn_for_scenario(active_idx + 1)
-                self._render_sweep_scenario_snapshot(active_idx + 1)
+                scen_num = active_idx + 1
+                self._update_toggle_btn_for_scenario(scen_num)
+                pw = getattr(self, 'parallel_sweep_worker', None)
+                if pw is not None and pw.is_scenario_paused(scen_num):
+                    return
+                self._render_sweep_scenario_snapshot(scen_num)
 
     def _on_scenario_action_needed(self, scenario_idx: int, adv_info: dict):
         """Worker reached a held scenario; prompt user for decision."""
@@ -1448,9 +1581,10 @@ class SweepMixin:
             and "neut_x" in self.inputs
         ):
             try:
-                neut_val = float(scenario_params["neut_x"])
+                x_exit_s, _ = self._get_current_x_exit_and_Lx() if hasattr(self, '_get_current_x_exit_and_Lx') else (0.0, 20.0)
+                neut_val = max(0.0, float(scenario_params["neut_x"]) - x_exit_s)
                 self.inputs["neut_x"].blockSignals(True)
-                self.inputs["neut_x"].setValue(neut_val)
+                self.inputs["neut_x"].setValue(round(neut_val, 3))
                 self.inputs["neut_x"].blockSignals(False)
                 self._last_auto_neut_x = round(neut_val, 3)
             except Exception:
@@ -1607,11 +1741,15 @@ class SweepMixin:
 
         param_id = cfg.get("param_id", "")
         val = values[scenario_idx - 1]
-        base_params = getattr(self, '_sweep_base_params', None)
-        if base_params is None and hasattr(self, 'get_params'):
-            base_params = self.get_params()
-        elif base_params is None:
-            base_params = {}
+        custom_map = getattr(self, '_sweep_scenario_custom_params', {})
+        if isinstance(custom_map, dict) and scenario_idx in custom_map:
+            base_params = custom_map[scenario_idx]
+        else:
+            base_params = getattr(self, '_sweep_base_params', None)
+            if base_params is None and hasattr(self, 'get_params'):
+                base_params = self.get_params()
+            elif base_params is None:
+                base_params = {}
 
         is_trunc = (
             getattr(self, '_scenario_advisory_decisions', {}).get(scenario_idx) == "truncate"
@@ -2037,22 +2175,20 @@ class SweepMixin:
             e_prim_eV = np.empty(0, dtype=np.float32)
             e_cex_eV = np.empty(0, dtype=np.float32)
         elif scatter_lim > 0:
+            import math
             if prim_xy is not None and len(prim_xy) > scatter_lim:
-                sub_idx = np.random.choice(len(prim_xy), scatter_lim, replace=False)
-                sub_idx.sort()
-                prim_xy = prim_xy[sub_idx]
-                if e_prim_eV is not None and len(e_prim_eV) >= len(sub_idx):
-                    e_prim_eV = e_prim_eV[sub_idx]
+                stride = max(1, math.ceil(len(prim_xy) / scatter_lim))
+                prim_xy = prim_xy[::stride][:scatter_lim]
+                if e_prim_eV is not None and len(e_prim_eV) > stride * (len(prim_xy) - 1):
+                    e_prim_eV = e_prim_eV[::stride][:scatter_lim]
             if cex_xy is not None and len(cex_xy) > scatter_lim:
-                sub_idx = np.random.choice(len(cex_xy), scatter_lim, replace=False)
-                sub_idx.sort()
-                cex_xy = cex_xy[sub_idx]
-                if e_cex_eV is not None and len(e_cex_eV) >= len(sub_idx):
-                    e_cex_eV = e_cex_eV[sub_idx]
+                stride = max(1, math.ceil(len(cex_xy) / scatter_lim))
+                cex_xy = cex_xy[::stride][:scatter_lim]
+                if e_cex_eV is not None and len(e_cex_eV) > stride * (len(cex_xy) - 1):
+                    e_cex_eV = e_cex_eV[::stride][:scatter_lim]
             if elec_xy is not None and len(elec_xy) > scatter_lim:
-                sub_idx = np.random.choice(len(elec_xy), scatter_lim, replace=False)
-                sub_idx.sort()
-                elec_xy = elec_xy[sub_idx]
+                stride = max(1, math.ceil(len(elec_xy) / scatter_lim))
+                elec_xy = elec_xy[::stride][:scatter_lim]
 
         energy_min = float('inf')
         energy_max = float('-inf')
@@ -3305,7 +3441,7 @@ class SweepMixin:
                         break
                 steady_reached = all_under_thresh
 
-        # If steady state reached OR safeguard limit hit, record snapshot and advance
+        # If steady state reached OR safeguard limit hit, record snapshot and advance (unless running single scenario via Start Beam)
         if steady_reached or max_hit:
             self._record_sweep_scenario_result(
                 scenario_idx=cur_idx + 1,
@@ -3314,7 +3450,24 @@ class SweepMixin:
                 scenario_iters=scenario_iters,
                 max_iters_hit=max_iters if max_hit else None
             )
-            self.advance_sweep_scenario()
+            if getattr(self, '_single_scenario_beam_active', False):
+                self._single_scenario_beam_active = False
+                self.sim_isRunning = False
+                self._sweep_paused_current = True
+                if hasattr(self, '_sim_worker') and self._sim_worker is not None:
+                    self._sim_worker.pause()
+                if hasattr(self, '_pause_simulation_timer'):
+                    self._pause_simulation_timer()
+                if hasattr(self, 'btn_toggle'):
+                    self.btn_toggle.setText("RESUME BEAM")
+                if hasattr(self, 'update_sim_status_badge'):
+                    self.update_sim_status_badge("PAUSED")
+                self._update_sweep_action_button_state()
+                self._update_sweep_scenario_combo_items()
+                if hasattr(self, 'lbl_status'):
+                    self.lbl_status.setText(f"Scenario {cur_idx + 1} reached steady state and stopped.")
+            else:
+                self.advance_sweep_scenario()
 
     def _record_sweep_scenario_result(self, scenario_idx, parameter_value, steady_reached, scenario_iters, max_iters_hit=None, comp_time_s=None):
         """Records final steady-state physical observables for the completed scenario."""
@@ -3669,12 +3822,22 @@ class SweepMixin:
                     self.combo_sweep_scenario.setCurrentIndex(self.sweep_current_idx)
                     self.combo_sweep_scenario.blockSignals(False)
             self._apply_sweep_value(cfg["param_id"], next_val)
+            custom_p = getattr(self, '_sweep_scenario_custom_params', {}).get(next_scen_num)
+            if isinstance(custom_p, dict) and hasattr(self, 'grid_widgets'):
+                for g_idx, g_dict in enumerate(custom_p.get("grids", [])):
+                    if g_idx < len(self.grid_widgets):
+                        gw = self.grid_widgets[g_idx]
+                        for k in ("V", "t", "gap", "r", "cham"):
+                            if k in gw and k in g_dict:
+                                gw[k].blockSignals(True)
+                                gw[k].setValue(float(g_dict[k]))
+                                gw[k].blockSignals(False)
             is_trunc = (getattr(self, '_scenario_advisory_decisions', {}).get(next_scen_num) == "truncate")
             self.truncate_downstream_plume = is_trunc
             if hasattr(self, 'sim') and self.sim is not None:
                 self.sim.truncate_downstream_plume = is_trunc
             was_running = getattr(self, 'sim_isRunning', False)
-            self.build_domain(force=True)
+            self.build_domain(force=True, _from_sweep_all=True)
             self.sweep_scenario_start_iter = getattr(self.sim, 'iteration', 0)
             self.sweep_scenario_entry_iter = None
             self._get_sweep_scenario_timer().reset(start_running=was_running)
@@ -3745,6 +3908,9 @@ class SweepMixin:
         self._update_sweep_action_button_state()
         if hasattr(self, 'btn_exit_sweep'):
             self.btn_exit_sweep.setVisible(True)
+        if hasattr(self, 'btn_build_sweep_domain'):
+            self.btn_build_sweep_domain.setVisible(True)
+            self.btn_build_sweep_domain.setEnabled(True)
         if hasattr(self, 'btn_toggle'):
             self.btn_toggle.setText("RESUME BEAM")
         if hasattr(self, 'lbl_status'):
@@ -3786,6 +3952,9 @@ class SweepMixin:
         self._update_sweep_action_button_state()
         if hasattr(self, 'btn_exit_sweep'):
             self.btn_exit_sweep.setVisible(True)
+        if hasattr(self, 'btn_build_sweep_domain'):
+            self.btn_build_sweep_domain.setVisible(True)
+            self.btn_build_sweep_domain.setEnabled(True)
         if hasattr(self, 'btn_toggle'):
             self.btn_toggle.setText("2. START BEAM")
 
@@ -3983,6 +4152,7 @@ class SweepMixin:
         self.sweep_mode_armed = False
         self._sweep_stopped = False
         self._sweep_paused_current = False
+        self._single_scenario_beam_active = False
         self._sweep_domain_built = False
         self.sim_isRunning = False
         self.sweep_config = None
@@ -3990,6 +4160,8 @@ class SweepMixin:
         self._sweep_status_dict = {}
         self._sweep_tracking_buffers = {}
         self._seq_scenario_histories = {}
+        self._sweep_scenario_custom_params = {}
+        self._sweep_rebuilt_scenarios = set()
 
         # 4. Hide all sweep top-bar UI elements
         self._hide_sweep_top_bar_controls()

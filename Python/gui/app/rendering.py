@@ -662,8 +662,8 @@ class RenderingMixin:
             if hasattr(self, '_update_sweep_scenario_combo_items'):
                 self._update_sweep_scenario_combo_items()
 
-    def _extract_gif_particles_from_snap(self, snap=None, max_pts=100000):
-        """Return a dict with full particle positions and energies (up to 100k) for GIF reconstruction even when particles are hidden or subsampled in the GUI."""
+    def _extract_gif_particles_from_snap(self, snap=None, max_pts=300000):
+        """Return a dict with full particle positions and energies (up to 300k) for GIF reconstruction even when particles are hidden or subsampled in the GUI."""
         prim_xy = np.empty((0, 2))
         cex_xy = np.empty((0, 2))
         elec_xy = np.empty((0, 2))

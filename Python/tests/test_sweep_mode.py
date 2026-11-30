@@ -3154,6 +3154,92 @@ class TestSweepMixinAppIntegration(unittest.TestCase):
             self.win._sim_worker._scatter_limit = 2000
             self.win.exit_sweep(confirm_choice="no")
 
+    def test_build_sweep_domain_single_vs_all_and_pause_beam(self):
+        """Verify Build sweep domain button, per-scenario Build Domain, Start/Pause Beam, and Start Sweep custom settings."""
+        from unittest.mock import patch
+
+        cfg = {
+            "param_id": "grid_0_V",
+            "param_label": "Grid 1 Voltage",
+            "param_unit": "V",
+            "values": [1000.0, 1200.0],
+            "parallel": False,
+            "window": 20,
+            "threshold": 5.0,
+            "max_iterations": 50,
+            "min_iterations": 10,
+        }
+        self.win.save_sweep_settings(cfg)
+        self.assertFalse(self.win.btn_build_sweep_domain.isHidden())
+        self.assertTrue(self.win.btn_build_sweep_domain.isEnabled())
+
+        # 1. Build sweep domain -> builds sweep and disables button until Pause Sweep
+        ok = self.win.build_sweep_domain(force=False)
+        self.assertTrue(ok)
+        self.assertTrue(self.win._sweep_domain_built)
+        self.assertFalse(self.win.btn_build_sweep_domain.isEnabled())
+
+        # 2. Customize Scenario 2 on left panel and click left '1. BUILD DOMAIN'
+        self.win.combo_sweep_scenario.setCurrentIndex(1)
+        orig_n0 = self.win.inputs["n0_plasma"].value()
+        custom_n0 = orig_n0 * 1.5
+        self.win.inputs["n0_plasma"].setValue(custom_n0)
+        self.win.build_domain()
+        self.assertIn(2, self.win._sweep_scenario_custom_params)
+        self.assertAlmostEqual(self.win._sweep_scenario_custom_params[2]["n0_plasma"], custom_n0, places=3)
+        self.assertNotIn(1, self.win._sweep_scenario_custom_params)
+
+        # 3. Start Beam (left) runs ONLY Scenario 2, and Pause Beam stops it immediately
+        with patch.object(self.win._sim_worker, "start_sim") as mock_start, \
+             patch.object(self.win._sim_worker, "pause") as mock_pause:
+            self.win.toggle_sim()
+            self.assertTrue(self.win.sim_isRunning)
+            self.assertTrue(self.win._single_scenario_beam_active)
+            self.assertEqual(self.win.btn_toggle.text(), "PAUSE BEAM")
+            mock_start.assert_called_once()
+
+            self.win.toggle_sim()
+            self.assertFalse(self.win.sim_isRunning)
+            self.assertFalse(self.win._single_scenario_beam_active)
+            self.assertEqual(self.win.btn_toggle.text(), "RESUME BEAM")
+            mock_pause.assert_called_once()
+
+        # 4. Start Sweep -> Pause Sweep re-enables Build sweep domain
+        with patch.object(self.win._sim_worker, "start_sim"), \
+             patch.object(self.win._sim_worker, "pause"):
+            self.win.on_sweep_action_clicked()  # Start Sweep
+            self.assertTrue(self.win.is_sweep_active)
+            self.assertFalse(self.win.btn_build_sweep_domain.isEnabled())
+
+            self.win.on_sweep_action_clicked()  # Pause Sweep
+            self.assertTrue(self.win._sweep_stopped)
+            self.assertTrue(self.win.btn_build_sweep_domain.isEnabled())
+
+            # Rebuilding just Scenario 2 while sweep is paused succeeds without wiping Scenario 1
+            self.win.combo_sweep_scenario.setCurrentIndex(1)
+            self.win.inputs["Te_up"].setValue(4.5)
+            self.win.build_domain()
+            self.assertAlmostEqual(self.win._sweep_scenario_custom_params[2]["Te_up"], 4.5, places=3)
+
+            # Deterministic particle rendering (no random re-sampling on repeated render/tick)
+            self.win._sweep_status_dict[2] = {
+                "status": "paused",
+                "iter": 10,
+                "prim_xy": np.column_stack((np.linspace(1.0, 5.0, 3000), np.linspace(0.1, 1.0, 3000))),
+                "e_prim_eV": np.linspace(10.0, 500.0, 3000),
+                "cex_xy": np.empty((0, 2)),
+                "e_cex_eV": np.empty(0),
+                "elec_xy": np.empty((0, 2)),
+            }
+            self.win.scatter_limit = 500
+            self.win._render_sweep_scenario_snapshot(2)
+            off1 = self.win.scat_prim.get_offsets().copy()
+            self.win._render_sweep_scenario_snapshot(2)
+            off2 = self.win.scat_prim.get_offsets().copy()
+            self.assertTrue(np.array_equal(off1, off2))
+
+        self.win.exit_sweep(confirm_choice="no")
+
 
 if __name__ == "__main__":
     unittest.main()

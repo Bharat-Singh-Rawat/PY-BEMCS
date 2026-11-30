@@ -102,21 +102,46 @@ def step_electrons(sim, ctx: StepContext):
 
     Te_eV = params.get('Te', 5.0)
     if hasattr(sim, 'grid_x_ends') and sim.grid_x_ends:
-        _x_exit = sim.grid_x_ends[-1]
+        _x_exit = float(sim.grid_x_ends[-1])
         _neut_default = _x_exit + 0.9 * (sim.Lx - _x_exit)
     else:
+        _x_exit = 0.0
         _neut_default = sim.Lx - 0.5
-    neut_x_param = params.get('neut_x', _neut_default)
     neut_r_param = params.get('neut_r', sim.Ly)
-    if neut_x_param > sim.Lx or neut_x_param < 0.0:
-        neut_x = float(sim.Lx)
+    if params.get('neut_mid_plume', False):
+        neut_x = 0.5 * (_x_exit + float(sim.Lx))
     else:
-        neut_x = float(neut_x_param)
-    neut_r = float(np.clip(neut_r_param, sim.dy, sim.Ly))
-    if num_e_neut > 0:
-        if getattr(sim, 'is_axisymmetric', False):
-            new_ey = (neut_r * np.sqrt(np.random.uniform(0.0, 1.0, num_e_neut))).astype(_NP_FP)
+        neut_x_param = params.get('neut_x', _neut_default)
+        if neut_x_param > sim.Lx or neut_x_param < 0.0:
+            neut_x = float(sim.Lx)
         else:
+            neut_x = float(neut_x_param)
+    if num_e_neut > 0:
+        geometry = getattr(sim, 'geometry', 'half_hole')
+        hole_centers = getattr(sim, 'hole_centers', None)
+        if getattr(sim, 'is_axisymmetric', False):
+            neut_r = float(np.clip(neut_r_param, sim.dy, sim.Ly))
+            new_ey = (neut_r * np.sqrt(np.random.uniform(0.0, 1.0, num_e_neut))).astype(_NP_FP)
+        elif geometry == 'one_hole':
+            yc = hole_centers[0] if hole_centers and len(hole_centers) > 0 else 0.5 * sim.Ly
+            r_eff = float(np.clip(neut_r_param, sim.dy, 0.5 * sim.Ly))
+            y_lo = max(0.0, yc - r_eff)
+            y_hi = min(sim.Ly, yc + r_eff)
+            new_ey = np.random.uniform(y_lo, y_hi, num_e_neut).astype(_NP_FP)
+        elif geometry == 'two_holes':
+            yc0 = hole_centers[0] if hole_centers and len(hole_centers) > 0 else 0.25 * sim.Ly
+            yc1 = hole_centers[1] if hole_centers and len(hole_centers) > 1 else 0.75 * sim.Ly
+            r_eff = float(np.clip(neut_r_param, sim.dy, 0.25 * sim.Ly))
+            bounds = np.array([
+                [max(0.0, yc0 - r_eff), min(sim.Ly, yc0 + r_eff)],
+                [max(0.0, yc1 - r_eff), min(sim.Ly, yc1 + r_eff)],
+            ], dtype=_NP_FP)
+            which_hole = np.random.randint(0, 2, size=num_e_neut)
+            y_lo = bounds[which_hole, 0]
+            y_hi = bounds[which_hole, 1]
+            new_ey = (y_lo + (y_hi - y_lo) * np.random.rand(num_e_neut)).astype(_NP_FP)
+        else:
+            neut_r = float(np.clip(neut_r_param, sim.dy, sim.Ly))
             new_ey = np.random.uniform(0.0, neut_r, num_e_neut).astype(_NP_FP)
         new_ex = np.full(num_e_neut, neut_x, dtype=_NP_FP)
         v_e_th = np.sqrt(2.0 * sim.q * Te_eV / sim.m_e)

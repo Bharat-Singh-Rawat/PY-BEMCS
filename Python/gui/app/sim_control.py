@@ -165,8 +165,43 @@ class SimControlMixin:
         return current_sig != last_sig
 
     def toggle_sim(self):
-        # If sweep is active or parallel worker is running, toggle pause/resume for the scenario selected from tent menu
-        if getattr(self, 'is_sweep_active', False) or (hasattr(self, 'parallel_sweep_worker') and self.parallel_sweep_worker is not None and self.parallel_sweep_worker.isRunning()):
+        is_in_sweep = (
+            getattr(self, 'is_sweep_active', False)
+            or getattr(self, 'sweep_mode_armed', False)
+            or (getattr(self, 'sweep_config', None) is not None)
+        )
+
+        # 1. If the local simulation worker is actively running, ALWAYS pause/stop it immediately
+        if getattr(self, 'sim_isRunning', False):
+            self.sim_isRunning = False
+            self._sweep_paused_current = True
+            self._single_scenario_beam_active = False
+            if hasattr(self, '_sim_worker') and self._sim_worker is not None:
+                self._sim_worker.pause()
+            self._pause_simulation_timer()
+            self.btn_toggle.setText("RESUME BEAM")
+            self.update_sim_status_badge("PAUSED")
+            self.update_simulation_timer()
+            if is_in_sweep:
+                if hasattr(self, '_update_sweep_action_button_state'):
+                    self._update_sweep_action_button_state()
+                if hasattr(self, '_update_sweep_scenario_combo_items'):
+                    self._update_sweep_scenario_combo_items()
+                if hasattr(self, 'lbl_status'):
+                    scen_num = (
+                        self.combo_sweep_scenario.currentIndex() + 1
+                        if hasattr(self, 'combo_sweep_scenario') and self.combo_sweep_scenario is not None and self.combo_sweep_scenario.count() > 0
+                        else getattr(self, 'sweep_current_idx', 0) + 1
+                    )
+                    self.lbl_status.setText(f"Paused simulation for Scenario {scen_num}.")
+            return
+
+        # 2. If parallel sweep worker is running and the viewed scenario is handled by it, toggle that scenario
+        if (
+            hasattr(self, 'parallel_sweep_worker')
+            and self.parallel_sweep_worker is not None
+            and self.parallel_sweep_worker.isRunning()
+        ):
             if hasattr(self, 'toggle_sweep_scenario_pause'):
                 self.toggle_sweep_scenario_pause()
                 return
@@ -177,24 +212,31 @@ class SimControlMixin:
 
         self._validate_neut_x()
 
-        if not self.sim_isRunning:
-            self.sim.injection_enabled = True
-            self.sim_isRunning = True
-            self._sweep_paused_current = False
-            self._resume_simulation_timer()
-            self.btn_toggle.setText("PAUSE BEAM")
-            self.update_sim_status_badge("RUNNING")
-            self._sim_worker.start_sim(self.get_params(), run_id=getattr(self, '_sim_run_id', 0))
+        # 3. Start or resume ONLY the current scenario (single-scenario beam execution)
+        self.sim.injection_enabled = True
+        self.sim_isRunning = True
+        self._sweep_paused_current = False
+        if is_in_sweep:
+            self._single_scenario_beam_active = True
+            if hasattr(self, 'combo_sweep_scenario') and self.combo_sweep_scenario is not None and self.combo_sweep_scenario.currentIndex() >= 0:
+                self.sweep_current_idx = self.combo_sweep_scenario.currentIndex()
+            if not hasattr(self, 'sweep_scenario_start_iter'):
+                self.sweep_scenario_start_iter = getattr(self.sim, 'iteration', 0)
+            if not hasattr(self, 'sweep_scenario_entry_iter'):
+                self.sweep_scenario_entry_iter = None
         else:
-            self.sim_isRunning = False
-            self._sweep_paused_current = True
-            self.btn_toggle.setText("RESUME BEAM")
-            self._sim_worker.pause()
-            self._pause_simulation_timer()
-            self.update_sim_status_badge("PAUSED")
+            self._single_scenario_beam_active = False
+
+        self._resume_simulation_timer()
+        self.btn_toggle.setText("PAUSE BEAM")
+        self.update_sim_status_badge("RUNNING")
+        self._sim_worker.start_sim(self.get_params(), run_id=getattr(self, '_sim_run_id', 0))
         self.update_simulation_timer()
-        if hasattr(self, '_update_sweep_scenario_combo_items') and (getattr(self, 'sweep_mode_armed', False) or getattr(self, 'is_sweep_active', False)):
-            self._update_sweep_scenario_combo_items()
+        if is_in_sweep:
+            if hasattr(self, '_update_sweep_action_button_state'):
+                self._update_sweep_action_button_state()
+            if hasattr(self, '_update_sweep_scenario_combo_items'):
+                self._update_sweep_scenario_combo_items()
 
     def _validate_grids_geometry(self):
         """Return validation error strings for all active grids (1..N) before domain build."""
@@ -224,14 +266,39 @@ class SimControlMixin:
                 errors.append(f"Grid {idx}: Chamfer ({cham_val:.3g}°) must be between 0° and 45°.")
         return errors
 
-    def build_domain(self, force=False):
-        if not force and self.is_simulation_running():
-            msg = "Stop the sweep before building"
-            print(f"[Build Domain] {msg}")
-            if hasattr(self, 'lbl_status'):
-                self.lbl_status.setText(f"Status: {msg}")
-            QMessageBox.warning(self, "Warning", msg)
-            return
+    def build_domain(self, force=False, _from_sweep_all=False):
+        is_in_sweep = (
+            getattr(self, 'sweep_mode_armed', False)
+            or getattr(self, 'is_sweep_active', False)
+            or (getattr(self, 'sweep_config', None) is not None)
+        )
+        single_scenario_build = is_in_sweep and (not _from_sweep_all) and (not force)
+
+        if not force:
+            blocked_msg = None
+            if single_scenario_build:
+                active_scen = (
+                    self.combo_sweep_scenario.currentIndex() + 1
+                    if hasattr(self, 'combo_sweep_scenario') and self.combo_sweep_scenario is not None and self.combo_sweep_scenario.count() > 0 and self.combo_sweep_scenario.currentIndex() >= 0
+                    else getattr(self, 'sweep_current_idx', 0) + 1
+                )
+                if getattr(self, 'sim_isRunning', False):
+                    blocked_msg = "Pause the current scenario or the sweep before building"
+                elif hasattr(self, 'parallel_sweep_worker') and self.parallel_sweep_worker is not None and self.parallel_sweep_worker.isRunning() and not getattr(self, '_sweep_stopped', False):
+                    pw = self.parallel_sweep_worker
+                    is_paused = pw.is_scenario_paused(active_scen)
+                    st = pw.get_status_dict().get(active_scen, {}).get("status", "queued")
+                    if (not is_paused) and st == "running":
+                        blocked_msg = "Pause the current scenario or the sweep before building"
+            elif self.is_simulation_running():
+                blocked_msg = "Stop the sweep before building"
+
+            if blocked_msg:
+                print(f"[Build Domain] {blocked_msg}")
+                if hasattr(self, 'lbl_status'):
+                    self.lbl_status.setText(f"Status: {blocked_msg}")
+                QMessageBox.warning(self, "Warning", blocked_msg)
+                return
         if not force:
             grid_errors = self._validate_grids_geometry()
             if grid_errors:
@@ -244,7 +311,8 @@ class SimControlMixin:
                     self.lbl_status.setText("Status: Invalid grid geometry — check grid parameters.")
                 QMessageBox.warning(self, "Invalid Grid Geometry", msg)
                 return
-        if hasattr(self, 'parallel_sweep_worker') and self.parallel_sweep_worker is not None:
+
+        if not single_scenario_build and hasattr(self, 'parallel_sweep_worker') and self.parallel_sweep_worker is not None:
             worker = self.parallel_sweep_worker
             self.parallel_sweep_worker = None
             try:
@@ -291,7 +359,18 @@ class SimControlMixin:
         self.T_histories = {i: [] for i in range(len(self.grid_widgets))}
         self.tracking_buffer.clear()
         if hasattr(self, '_is_in_sweep_mode') and self._is_in_sweep_mode():
-            active_scen = getattr(self, 'sweep_current_idx', 0) + 1
+            if (
+                hasattr(self, 'combo_sweep_scenario')
+                and self.combo_sweep_scenario is not None
+                and (not self.combo_sweep_scenario.isHidden())
+                and self.combo_sweep_scenario.count() > 0
+                and self.combo_sweep_scenario.currentIndex() >= 0
+                and single_scenario_build
+            ):
+                active_scen = self.combo_sweep_scenario.currentIndex() + 1
+                self.sweep_current_idx = self.combo_sweep_scenario.currentIndex()
+            else:
+                active_scen = getattr(self, 'sweep_current_idx', 0) + 1
             if hasattr(self, '_seq_scenario_histories') and isinstance(self._seq_scenario_histories, dict):
                 self._seq_scenario_histories.pop(active_scen, None)
             if hasattr(self, '_sweep_tracking_buffers') and isinstance(self._sweep_tracking_buffers, dict):
@@ -302,6 +381,14 @@ class SimControlMixin:
                 self._sweep_recorded_frames.pop(active_scen, None)
             if hasattr(self, '_sweep_recorded_particles') and isinstance(self._sweep_recorded_particles, dict):
                 self._sweep_recorded_particles.pop(active_scen, None)
+            if single_scenario_build:
+                if hasattr(self, '_sweep_status_dict') and isinstance(self._sweep_status_dict, dict):
+                    self._sweep_status_dict.pop(active_scen, None)
+                if hasattr(self, 'sweep_results') and isinstance(self.sweep_results, list):
+                    self.sweep_results = [
+                        r for r in self.sweep_results
+                        if not (isinstance(r, dict) and r.get("scenario_idx") == active_scen)
+                    ]
         else:
             if hasattr(self, '_seq_scenario_histories') and isinstance(self._seq_scenario_histories, dict):
                 self._seq_scenario_histories.clear()
@@ -396,38 +483,49 @@ class SimControlMixin:
             self.inputs["hole_boundary_dist_mm"].blockSignals(False)
 
         if hasattr(self.sim, 'grid_x_ends') and self.sim.grid_x_ends:
-            _x_exit = self.sim.grid_x_ends[-1]
-            _neut_auto = round(_x_exit + 0.9 * (self.sim.Lx - _x_exit), 3)
+            _x_exit = float(self.sim.grid_x_ends[-1])
         else:
-            _neut_auto = round(self.sim.Lx - 0.5, 3)
-        _last = getattr(self, '_last_auto_neut_x', None)
-        _current_neut = round(self.inputs["neut_x"].value(), 3)
-        _is_auto_neut = (_last is None) or (_last >= 0.0 and abs(_current_neut - _last) <= 0.001)
-        if _is_auto_neut:
-            self._last_auto_neut_x = _neut_auto
+            _x_exit = 0.0
+        _plume_len = max(0.0, float(self.sim.Lx) - _x_exit)
+        is_mid_plume = bool(getattr(self, 'chk_neut_mid_plume', None) and self.chk_neut_mid_plume.isChecked())
+
+        if is_mid_plume:
+            _neut_dist_auto = round(0.5 * _plume_len, 3)
+            self._last_auto_neut_x = _neut_dist_auto
             self.inputs["neut_x"].blockSignals(True)
-            self.inputs["neut_x"].setValue(_neut_auto)
+            self.inputs["neut_x"].setValue(_neut_dist_auto)
             self.inputs["neut_x"].blockSignals(False)
-            print(f"[Build Domain] neut_x auto-set to {_neut_auto:.3f} mm  "
-                  f"(90% into plume: x_exit={_x_exit if hasattr(self.sim, 'grid_x_ends') and self.sim.grid_x_ends else '?':.3f} mm, Lx={self.sim.Lx:.3f} mm)")
-        elif _current_neut > self.sim.Lx or _current_neut < 0.0:
-            if (
-                not getattr(self, 'is_sweep_active', False)
-                and not getattr(self, 'sweep_mode_armed', False)
-                and getattr(self, 'isVisible', lambda: False)()
-            ):
-                QMessageBox.warning(
-                    self,
-                    "Neutralizer Warning",
-                    f"Neutralizer axial position (x = {_current_neut:.3f} mm) is settled outside the x-domain [0, {self.sim.Lx:.3f} mm].\n\n"
-                    f"Setting position to x = Lx ({self.sim.Lx:.3f} mm)."
-                )
-            else:
-                print(f"[Domain Build] Auto-clamped neut_x from {_current_neut:.3f} mm to {self.sim.Lx:.3f} mm")
-            self.inputs["neut_x"].blockSignals(True)
-            self.inputs["neut_x"].setValue(round(self.sim.Lx, 3))
-            self.inputs["neut_x"].blockSignals(False)
-            self._last_auto_neut_x = -999.0
+            self.inputs["neut_x"].setEnabled(False)
+        else:
+            _neut_dist_auto = round(0.9 * _plume_len, 3) if _x_exit > 0.0 else round(max(0.0, self.sim.Lx - 0.5), 3)
+            _last = getattr(self, '_last_auto_neut_x', None)
+            _current_dist = round(self.inputs["neut_x"].value(), 3)
+            _is_auto_neut = (_last is None) or (_last >= 0.0 and abs(_current_dist - _last) <= 0.001)
+            if _is_auto_neut:
+                self._last_auto_neut_x = _neut_dist_auto
+                self.inputs["neut_x"].blockSignals(True)
+                self.inputs["neut_x"].setValue(_neut_dist_auto)
+                self.inputs["neut_x"].blockSignals(False)
+                print(f"[Build Domain] neut_dist_from_exit auto-set to {_neut_dist_auto:.3f} mm  "
+                      f"(x_neut={_x_exit + _neut_dist_auto:.3f} mm, x_exit={_x_exit:.3f} mm, Lx={self.sim.Lx:.3f} mm)")
+            elif _current_dist > _plume_len or _current_dist < 0.0:
+                if (
+                    not getattr(self, 'is_sweep_active', False)
+                    and not getattr(self, 'sweep_mode_armed', False)
+                    and getattr(self, 'isVisible', lambda: False)()
+                ):
+                    QMessageBox.warning(
+                        self,
+                        "Neutralizer Warning",
+                        f"Neutralizer distance from last grid exit (Δx = {_current_dist:.3f} mm) is outside [0, {_plume_len:.3f} mm].\n\n"
+                        f"Setting distance to {_plume_len:.3f} mm (x = Lx)."
+                    )
+                else:
+                    print(f"[Domain Build] Auto-clamped neut_dist from {_current_dist:.3f} mm to {_plume_len:.3f} mm")
+                self.inputs["neut_x"].blockSignals(True)
+                self.inputs["neut_x"].setValue(round(_plume_len, 3))
+                self.inputs["neut_x"].blockSignals(False)
+                self._last_auto_neut_x = -999.0
 
         self.draw_static_domain()
 
@@ -467,7 +565,20 @@ class SimControlMixin:
         if hasattr(self, 'lbl_beam_info'):
             self.lbl_beam_info.setVisible(is_sweep)
 
-        if getattr(self, 'sweep_mode_armed', False) and hasattr(self, 'lbl_sweep_badge'):
+        if single_scenario_build:
+            if not hasattr(self, '_sweep_scenario_custom_params') or not isinstance(self._sweep_scenario_custom_params, dict):
+                self._sweep_scenario_custom_params = {}
+            self._sweep_scenario_custom_params[active_scen] = copy.deepcopy(build_params)
+            if not hasattr(self, '_sweep_rebuilt_scenarios') or not isinstance(self._sweep_rebuilt_scenarios, set):
+                self._sweep_rebuilt_scenarios = set()
+            self._sweep_rebuilt_scenarios.add(active_scen)
+            if hasattr(self, '_scenario_domain_cache') and isinstance(self._scenario_domain_cache, dict):
+                self._scenario_domain_cache.pop(active_scen, None)
+            if hasattr(self, 'lbl_status'):
+                self.lbl_status.setText(f"Scenario {active_scen} Domain Ready (custom left-panel parameters saved).")
+            if hasattr(self, '_update_sweep_scenario_combo_items'):
+                self._update_sweep_scenario_combo_items()
+        elif (getattr(self, 'sweep_mode_armed', False) or _from_sweep_all) and hasattr(self, 'lbl_sweep_badge'):
             self._sweep_base_params = copy.deepcopy(self.get_params())
             self._scenario_domain_cache = {}
             cfg = getattr(self, 'sweep_config', {})

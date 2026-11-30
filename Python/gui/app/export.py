@@ -273,7 +273,7 @@ class ExportMixin:
         ptr.setsize(qimg.byteCount())
         return np.array(ptr, dtype=np.uint8).reshape(height, width, 4).copy()
 
-    def _extract_particles_from_tracking_entry(self, arr, max_pts=100000):
+    def _extract_particles_from_tracking_entry(self, arr, max_pts=300000):
         """Convert a single tracking_buffer numpy array into a GIF particle dict."""
         import math
         prim_xy = np.empty((0, 2))

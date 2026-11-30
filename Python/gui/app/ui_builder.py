@@ -396,6 +396,18 @@ class UIBuilderMixin:
         self.btn_start_sweep = self.btn_resume_sweep
         sweep_group_layout.addWidget(self.btn_resume_sweep)
 
+        self.btn_build_sweep_domain = QPushButton("Build sweep domain", self.sweep_control_group)
+        self.btn_build_sweep_domain.setVisible(False)
+        self.btn_build_sweep_domain.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        self.btn_build_sweep_domain.setToolTip("Build domain for all sweep scenarios using current left-panel parameters")
+        self.btn_build_sweep_domain.setStyleSheet(
+            "QPushButton { background-color: #eff6ff; color: #1d4ed8; font-weight: bold; "
+            "border: 1px solid #93c5fd; border-radius: 4px; padding: 2px 8px; font-size: 11px; } "
+            "QPushButton:disabled { background-color: #e2e8f0; color: #94a3b8; border-color: #cbd5e1; }"
+        )
+        self.btn_build_sweep_domain.clicked.connect(lambda: self.build_sweep_domain())
+        sweep_group_layout.addWidget(self.btn_build_sweep_domain)
+
         self.btn_exit_sweep = QPushButton("Exit sweep", self.sweep_control_group)
         self.btn_exit_sweep.setVisible(False)
         self.btn_exit_sweep.setFixedWidth(75)
@@ -613,12 +625,29 @@ class UIBuilderMixin:
         control_layout.addLayout(row)
         row, self.inputs["Te"] = self.create_input("e- Temp (eV):", 0.0, 1000.0, 0.1, 4)
         control_layout.addLayout(row)
-        row, self.inputs["neut_x"] = self.create_input("Axial Dist (x, mm):", 0.0, 500.0, 0.1, 3)
-        self.inputs["neut_x"].setToolTip("Neutralizer axial distance along x (mm). Auto-set to 90% into downstream plume if not manually edited.")
+
+        self.chk_neut_mid_plume = QCheckBox("mid plume")
+        self.chk_neut_mid_plume.setToolTip(
+            "When checked, the neutralizer is automatically placed at the mid-plane\n"
+            "between the last grid exit and x = Lx."
+        )
+        self.chk_neut_mid_plume.setChecked(False)
+        self.chk_neut_mid_plume.stateChanged.connect(self._on_neut_mid_plume_toggled)
+        control_layout.addWidget(self.chk_neut_mid_plume)
+
+        row, self.inputs["neut_x"] = self.create_input("Dist from Exit (mm):", 0.0, 500.0, 0.1, 3)
+        self.inputs["neut_x"].setToolTip(
+            "Axial distance of the neutralizer downstream of the last grid exit (mm).\n"
+            "Auto-set to 90% of the downstream plume (0.9 × (Lx - x_exit)) if not manually edited,\n"
+            "or 50% (mid plume) when 'mid plume' is checked."
+        )
         self.inputs["neut_x"].editingFinished.connect(self._validate_neut_x)
         control_layout.addLayout(row)
         row, self.inputs["neut_r"] = self.create_input("Radius (y, mm):", 0.01, 100.0, 0.1, 2)
-        self.inputs["neut_r"].setToolTip("Neutralizer radius (y, mm). Radial boundary for injected electrons.")
+        self.inputs["neut_r"].setToolTip(
+            "Neutralizer half-width / radius (y, mm) around each aperture centerline\n"
+            "(y = 0 in half_hole, Ly/2 in one_hole, and each hole center in two_holes)."
+        )
         control_layout.addLayout(row)
 
         control_layout.addSpacing(15)

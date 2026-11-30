@@ -41,8 +41,8 @@ class SimulationWorker(QThread):
 
     # Maximum particles sent to scatter plots when no runtime override is active
     MAX_SCATTER = 2000
-    # Maximum particles extracted for GIF reconstruction (all particles up to 100k)
-    GIF_MAX_SCATTER = 100000
+    # Maximum particles extracted for GIF reconstruction (up to 300k)
+    GIF_MAX_SCATTER = 300000
 
     # Runtime scatter limit — set by the GUI Settings dialog:
     #   None  -> hide all particles (display nothing)

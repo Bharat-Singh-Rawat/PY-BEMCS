@@ -50,10 +50,11 @@ class ParallelSweepWorker(QThread):
     sweep_error = pyqtSignal(str)                    # (error_message)
     scenario_action_needed = pyqtSignal(int, dict)   # (scenario_idx, advisory_info)
 
-    def __init__(self, sweep_config: dict, base_params: dict, n_cores: int = None, scatter_limit=2000, parent=None, remaining_indices: list = None, existing_results: list = None, held_scenarios: list = None, track_particles: bool = False):
+    def __init__(self, sweep_config: dict, base_params: dict, n_cores: int = None, scatter_limit=2000, parent=None, remaining_indices: list = None, existing_results: list = None, held_scenarios: list = None, track_particles: bool = False, custom_params_map: dict = None):
         super().__init__(parent)
         self.sweep_config = sweep_config
         self.base_params = base_params
+        self.custom_params_map = dict(custom_params_map) if isinstance(custom_params_map, dict) else {}
         self.scatter_limit = scatter_limit
         self.remaining_indices = set(remaining_indices) if remaining_indices is not None else None
         self.existing_results = list(existing_results) if existing_results is not None else []
@@ -517,11 +518,12 @@ class ParallelSweepWorker(QThread):
             scen_idx = idx + 1
             if self.remaining_indices is not None and scen_idx not in self.remaining_indices:
                 continue
+            scen_base = self.custom_params_map.get(scen_idx, self.base_params)
             payloads.append({
                 "scenario_idx": scen_idx,
                 "param_id": param_id,
                 "parameter_value": float(val),
-                "base_params": copy.deepcopy(self.base_params),
+                "base_params": copy.deepcopy(scen_base),
                 "sweep_config": {
                     "auto_update_upstream_gap": bool(self.sweep_config.get("auto_update_upstream_gap", False)),
                     "upstream_gap_coupling": self.sweep_config.get("upstream_gap_coupling"),
