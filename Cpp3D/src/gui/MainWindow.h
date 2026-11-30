@@ -28,6 +28,7 @@ namespace BEMCS {
 // ============================================================================
 class MainWindow : public QMainWindow {
     Q_OBJECT
+    friend class HeatmapHarness;   // tests/gui_heatmap_harness.cpp (BUILD_GUI_HARNESS)
 
 public:
     explicit MainWindow(QWidget* parent = nullptr);

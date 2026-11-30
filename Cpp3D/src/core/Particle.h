@@ -174,14 +174,30 @@ struct SimParams {
     // When on, it replaces the Boltzmann plume fluid (plumeElectrons) so the
     // beam is not neutralised twice. See Simulator3D::resolveNeutralizer.
     int    neutRate         = 0;
-    double neutElectronTemp = 5.0;
-    // Injection plane along the beam [mm]. <= 0 = auto: 90% of the way from
-    // the last grid's exit face to the downstream face. Explicit values are
-    // clamped into the region downstream of the grids.
+    double neutElectronTemp = 2.0;   // [eV] neutralizer plume, ~1-3 eV (as plumeTe_eV)
+    // Where neutralizer electrons are emitted (Simulator3D::step).
+    // neutX_mm <= 0 (auto): along the beam, at the positions of beam ions
+    // downstream of the last grid (the heavy macro-electrons are too slow
+    // to spread from a single plane the way real electrons do in a few ns).
+    // neutX_mm > 0: on that plane [mm], clamped into the region downstream
+    // of the grids; neutR_mm <= 0 then emits at the transverse positions of
+    // the beam ions near the plane, neutR_mm > 0 uniformly over a disc of
+    // that radius [mm] (clamped to the domain half-width). Without beam
+    // ions yet, emission falls back to the disc of the resolved radius.
+    // resolveNeutralizer() reports the resolved plane/radius (auto plane:
+    // 90% of the way from the last grid's exit face to the downstream face).
     double neutX_mm        = -1.0;
-    // Injection radius about the beam axis [mm]. <= 0 = auto: the domain's
-    // transverse half-width minus one cell. Larger values are clamped.
     double neutR_mm        = -1.0;
+    // Current-balanced neutralizer: each step, inject as much electron
+    // charge as the net ion charge that crossed the last grid's exit plane
+    // in the previous step (a real neutralizer emits the extracted beam
+    // current), instead of neutRate.
+    bool   neutCurrentBalance = false;
+    // The particle neutralizer is on with a fixed rate or current balance.
+    // While it runs, the downstream boundary floats (Neumann, see
+    // downstreamNeumann): a 0 V face would hold the plume ~accel-grid voltage
+    // below it and the field would sweep every electron out of the domain.
+    bool neutralizerOn() const { return neutCurrentBalance || neutRate > 0; }
 
     // Advanced
     double plasmaOffset_V  = 20.0;

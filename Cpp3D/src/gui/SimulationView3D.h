@@ -14,6 +14,7 @@
 #include <vtkLookupTable.h>
 #include <vtkPlane.h>
 #include <vtkObject.h>
+#include <vtkTextActor.h>
 #else
 #include <QOpenGLWidget>
 #endif
@@ -52,6 +53,16 @@ public:
     void setViewXY();  // looking down the beam axis
     void setViewXZ();  // side view, beam left -> right
     void setViewIso(); // 3D view
+    // Half-section through the aperture axis seen slightly from downstream:
+    // shows the aperture barrels and the accel grid's downstream face.
+    void setViewSection();
+
+    // Heat-map mode: colour the electrode surface by a field, with its own
+    // auto-ranged colour bar and a status line. Damage is shown on a log
+    // scale relative to the current peak (it starts at ~1e-16 and grows by
+    // orders of magnitude); temperature as the rise above ambient.
+    enum class SurfaceField { None, Damage, TemperatureRise };
+    void setSurfaceField(SurfaceField f) { surfaceField_ = f; refresh(); }
 
     // Display toggles (redraw immediately)
     void setShowParticles(bool show) { showParticles_ = show; refresh(); }
@@ -78,6 +89,7 @@ private:
     void refresh();
     void buildElectrodeSurface(const Grid3D& grid);
     void colourElectrodes(const Grid3D& grid);
+    void updateInfoText(const Grid3D& grid);
     void updateParticles(const Simulator3D& sim);
     void updateSlice(const Grid3D& grid);
     void animateCameraTo(const double pos[3], const double focal[3], const double up[3]);
@@ -90,12 +102,17 @@ private:
     vtkSmartPointer<vtkActor> gridActor_;       // smoothed electrode surface
     vtkSmartPointer<vtkPolyData> gridSurface_;
     vtkSmartPointer<vtkActor> domainBoxActor_;
-    vtkSmartPointer<vtkActor> particleActor_;
+    vtkSmartPointer<vtkActor> particleActor_;   // ions (beam + CEX)
+    vtkSmartPointer<vtkActor> electronActor_;   // electrons, drawn on top
     vtkSmartPointer<vtkActor> sliceActor_;
     vtkSmartPointer<vtkActor> contourActor_;
     vtkSmartPointer<vtkScalarBarActor> colorBar_;
     vtkSmartPointer<vtkLookupTable> lut_;
     vtkSmartPointer<vtkLookupTable> damageLut_;
+    vtkSmartPointer<vtkLookupTable> heatLut_;   // electrode temperature rise
+    vtkSmartPointer<vtkScalarBarActor> surfBar_; // colour bar of the surface field
+    vtkSmartPointer<vtkTextActor> infoText_;     // heat-map status line
+    double surfPeak_ = 0.0;                      // peak of the shown surface field
     vtkSmartPointer<vtkObject> orientation_;    // vtkOrientationMarkerWidget
 
     // Geometry signature: rebuild the electrode surface only when it changes
@@ -120,6 +137,7 @@ private:
     bool showTemperature_ = false;
     bool showDamage_ = false;
     bool showGrid_ = true;
+    SurfaceField surfaceField_ = SurfaceField::None;
     bool cutPlaneEnabled_ = false;
     CutAxis cutAxis_ = CutAxis::X;
 
@@ -139,6 +157,9 @@ public:
     void setViewXY();
     void setViewXZ();
     void setViewIso();
+    void setViewSection() {}
+    enum class SurfaceField { None, Damage, TemperatureRise };
+    void setSurfaceField(SurfaceField) {}
     void setShowParticles(bool) {}
     void setShowPotential(bool) {}
     void setShowTemperature(bool) {}

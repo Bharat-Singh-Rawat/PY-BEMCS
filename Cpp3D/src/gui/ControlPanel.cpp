@@ -137,6 +137,13 @@ void ControlPanel::setupUI() {
     row = createSpinRow("Neutral Dens (m-3):", spinNeutralDens_, 1e18, 1e22, 1e20, 1e19, 0);
     mainLay->addLayout(row);
     row = createSpinRow("Accel. Factor:", spinAccel_, 1, 1e16, 1, 1e12, 0);
+    spinAccel_->setToolTip("Time acceleration for grid erosion and heating.\n"
+                           "Each PIC step advances sputter damage and grid temperature\n"
+                           "by dt x this factor. At 1 a step is ~1 ns of real time, so\n"
+                           "damage stays ~1e-13 of a cell and the grids warm by microkelvin;\n"
+                           "the Sputtering / Temperature maps then show the pattern but\n"
+                           "not visible wear. Try 1e9 (1 s per step) to 1e12 for erosion\n"
+                           "you can watch. It does not change the ion optics.");
     mainLay->addLayout(row);
     row = createSpinRow("Cell Fail Thresh:", spinThresh_, 0.01, 10, 1.0, 0.1, 2);
     spinThresh_->setToolTip("A cell is removed once this fraction of its atoms\n"
@@ -221,33 +228,53 @@ void ControlPanel::setupUI() {
 
     // ── 5. NEUTRALIZER ─────────────────────────────────────────────────
     mainLay->addWidget(new QLabel("<b>5. NEUTRALIZER</b>"));
+    auto neutRow0 = new QHBoxLayout();
+    auto lblNM = new QLabel("Mode:"); lblNM->setFixedWidth(140);
+    comboNeutMode_ = new QComboBox();
+    comboNeutMode_->addItems({"Off (plume fluid)", "Match beam current", "Fixed rate"});
+    comboNeutMode_->setToolTip(
+        "Off: downstream electrons are a Boltzmann fluid (not drawn as particles).\n"
+        "Match beam current: particle electrons are emitted at the beam-ion current\n"
+        "  leaving the domain, so the plume is neutralised self-consistently.\n"
+        "Fixed rate: a fixed number of macro-electrons per step.\n"
+        "With a particle neutralizer the downstream boundary floats and the plume\n"
+        "fluid is off. Changes take effect at Build Domain.");
+    neutRow0->addWidget(lblNM);
+    neutRow0->addWidget(comboNeutMode_);
+    mainLay->addLayout(neutRow0);
+
     auto neutRow1 = new QHBoxLayout();
     auto lblNR = new QLabel("Inject Rate:"); lblNR->setFixedWidth(140);
     spinNeutRate_ = new QSpinBox();
-    spinNeutRate_->setRange(0, 1000);
-    spinNeutRate_->setValue(0);
-    spinNeutRate_->setToolTip("Macro-electrons injected per step (0 = off).\n"
-                              "When on, particle electrons replace the Boltzmann plume\n"
-                              "fluid downstream of the grids.");
+    spinNeutRate_->setRange(1, 1000);
+    spinNeutRate_->setValue(30);
+    spinNeutRate_->setToolTip("Macro-electrons injected per step (Fixed rate mode).");
+    spinNeutRate_->setEnabled(false);
     neutRow1->addWidget(lblNR);
     neutRow1->addWidget(spinNeutRate_);
     mainLay->addLayout(neutRow1);
+    connect(comboNeutMode_, &QComboBox::currentIndexChanged, this,
+            [this](int i) { spinNeutRate_->setEnabled(i == 2); });
 
-    row = createSpinRow("Electron Temp (eV):", spinNeutTemp_, 0.1, 50, 5.0, 0.5, 1);
+    row = createSpinRow("Electron Temp (eV):", spinNeutTemp_, 0.1, 50, 2.0, 0.5, 1);
     mainLay->addLayout(row);
 
     row = createSpinRow("Z position (mm):", spinNeutZ_, 0.0, 200, 0.0, 0.5, 2);
     spinNeutZ_->setSpecialValueText("Auto");
-    spinNeutZ_->setToolTip("Injection plane along the beam.\n"
-                           "Auto = 90% of the way from the last grid exit to the\n"
-                           "downstream face. Values outside that region are clamped\n"
-                           "(see the log after Build Domain).");
+    spinNeutZ_->setToolTip("Where neutralizer electrons are emitted.\n"
+                           "Auto = along the beam, at the beam ions downstream of the\n"
+                           "grids (the simulated electrons are ~2400x heavier than\n"
+                           "real ones, too slow to spread from one plane).\n"
+                           "A value > 0 emits on that plane; values outside the\n"
+                           "downstream region are clamped (see the log after Build).");
     mainLay->addLayout(row);
 
     row = createSpinRow("Radius (mm):", spinNeutR_, 0.0, 100, 0.0, 0.1, 2);
     spinNeutR_->setSpecialValueText("Auto");
-    spinNeutR_->setToolTip("Injection radius about the beam axis.\n"
-                           "Auto = domain half-width. Larger values are clamped.");
+    spinNeutR_->setToolTip("With an explicit Z position: emission radius about the\n"
+                           "beam axis. Auto = at the beam ions' transverse positions\n"
+                           "on that plane; a value > 0 emits uniformly over that disc\n"
+                           "(clamped to the domain half-width).");
     mainLay->addLayout(row);
 
     mainLay->addSpacing(10);
@@ -489,7 +516,10 @@ SimParams ControlPanel::getParams() const {
     p.rfAmplitudeV  = spinRFAmp_->value();
 
     // Neutralizer
-    p.neutRate         = spinNeutRate_->value();
+    // 0 = Off, 1 = Match beam current, 2 = Fixed rate
+    const int neutMode   = comboNeutMode_->currentIndex();
+    p.neutRate           = (neutMode == 2) ? spinNeutRate_->value() : 0;
+    p.neutCurrentBalance = (neutMode == 1);
     p.neutElectronTemp = spinNeutTemp_->value();
     // GUI 0 ("Auto") -> SimParams auto sentinel; it stays <= 0 after scaling.
     p.neutX_mm = spinNeutZ_->value() > 0.0 ? spinNeutZ_->value() : -1.0;

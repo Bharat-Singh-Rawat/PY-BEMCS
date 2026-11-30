@@ -128,7 +128,8 @@ void ParticleManager::injectSourceElectrons(ParticleArray& electrons,
 
 void ParticleManager::injectNeutralizerElectrons(ParticleArray& electrons,
                                                    const Grid3D& grid,
-                                                   const SimParams& params) {
+                                                   const SimParams& params,
+                                                   const std::vector<Vec3>* sites) {
     int numInject = params.neutRate;
     if (numInject <= 0) return;
 
@@ -137,13 +138,23 @@ void ParticleManager::injectNeutralizerElectrons(ParticleArray& electrons,
     double cx = grid.Lx / 2.0;
     double cy = grid.Ly / 2.0;
     double neutR = params.neutR_mm;
+    const bool fromSites = sites && !sites->empty();
 
     for (int i = 0; i < numInject; i++) {
-        double r = neutR * std::sqrt(uniform_(rng_));
-        double theta = 2.0 * PI * uniform_(rng_);
-        double px = cx + r * std::cos(theta);
-        double py = cy + r * std::sin(theta);
-        double pz = params.neutX_mm; // Neutralizer Z position along beam
+        double px, py, pz;
+        if (fromSites) {
+            const Vec3& q = (*sites)[std::min(sites->size() - 1,
+                static_cast<size_t>(uniform_(rng_) * sites->size()))];
+            px = std::clamp(q.x + (uniform_(rng_) - 0.5) * grid.dx, 0.0, grid.Lx);
+            py = std::clamp(q.y + (uniform_(rng_) - 0.5) * grid.dy, 0.0, grid.Ly);
+            pz = std::clamp(q.z + (uniform_(rng_) - 0.5) * grid.dz, 0.0, grid.Lz);
+        } else {
+            double r = neutR * std::sqrt(uniform_(rng_));
+            double theta = 2.0 * PI * uniform_(rng_);
+            px = cx + r * std::cos(theta);
+            py = cy + r * std::sin(theta);
+            pz = params.neutX_mm; // Neutralizer Z position along beam
+        }
 
         double pvx = normal_(rng_) * v_e_th;
         double pvy = normal_(rng_) * v_e_th;

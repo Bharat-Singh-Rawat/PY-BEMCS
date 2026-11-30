@@ -43,7 +43,10 @@ int main(int argc, char* argv[]) {
         Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);
     QApplication app(argc, argv);
     app.setApplicationName("PYBEMCS-3D");
-    app.setApplicationVersion("1.0.0");
+#ifndef PYBEMCS_VERSION
+#define PYBEMCS_VERSION "dev"
+#endif
+    app.setApplicationVersion(PYBEMCS_VERSION);
     app.setOrganizationName("Dr. Bharat Singh Rawat");
     app.setWindowIcon(BEMCS::pybemcsAppIcon());
     app.setDesktopFileName("pybemcs3d");
