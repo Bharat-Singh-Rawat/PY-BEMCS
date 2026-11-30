@@ -22,6 +22,7 @@ option(USE_VTK       "Enable VTK 3D visualization"        ON)
 option(USE_OCCT      "Enable OpenCASCADE STEP import"     ON)
 option(BUILD_GUI     "Build the Qt desktop application"   ON)
 option(BUILD_TESTS   "Build the physics validation tests" ON)
+option(BUILD_GUI_HARNESS "Build the offscreen GUI heat-map capture harness" OFF)
 
 # ── OpenMP ───────────────────────────────────────────────────────────────────
 if(USE_OPENMP)
@@ -185,6 +186,26 @@ endif()
 if(USE_OCCT)
     target_include_directories(${PROJECT_NAME} PRIVATE ${OpenCASCADE_INCLUDE_DIR})
     target_link_libraries(${PROJECT_NAME} PRIVATE ${BEMCS_OCCT_LIBS})
+endif()
+
+# ── GUI capture harness (developer tool, off by default) ─────────────────────
+if(BUILD_GUI_HARNESS)
+    add_executable(gui_heatmap_harness tests/gui_heatmap_harness.cpp ${GUI_SOURCES} resources/pybemcs.qrc)
+    target_include_directories(gui_heatmap_harness PRIVATE ${CMAKE_SOURCE_DIR}/src)
+    target_compile_definitions(gui_heatmap_harness PRIVATE PYBEMCS_VERSION="${PYBEMCS_VERSION}")
+    target_link_libraries(gui_heatmap_harness PRIVATE bemcs_core bemcs_geometry Eigen3::Eigen
+                          Qt6::Widgets Qt6::OpenGLWidgets)
+    if(USE_OPENMP)
+        target_link_libraries(gui_heatmap_harness PRIVATE OpenMP::OpenMP_CXX)
+    endif()
+    if(USE_VTK)
+        target_link_libraries(gui_heatmap_harness PRIVATE ${VTK_LIBRARIES})
+        vtk_module_autoinit(TARGETS gui_heatmap_harness MODULES ${VTK_LIBRARIES})
+    endif()
+    if(USE_OCCT)
+        target_include_directories(gui_heatmap_harness PRIVATE ${OpenCASCADE_INCLUDE_DIR})
+        target_link_libraries(gui_heatmap_harness PRIVATE ${BEMCS_OCCT_LIBS})
+    endif()
 endif()
 
 # ── Install ──────────────────────────────────────────────────────────────────

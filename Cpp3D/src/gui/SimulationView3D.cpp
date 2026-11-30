@@ -27,7 +27,11 @@
 #include <vtkPolyDataNormals.h>
 #include <vtkContourFilter.h>
 #include <vtkLightKit.h>
+#include <vtkTextActor.h>
+#include <vtkCoordinate.h>
+#include "core/ThermalSolver3D.h"
 #endif
+#include <cstdio>
 
 namespace BEMCS {
 
@@ -105,18 +109,78 @@ void SimulationView3D::setupPipeline() {
     }
     renderer_->AddViewProp(colorBar_);  // AddActor2D was removed in VTK 9.4+
 
-    // Damage colour ramp for electrodes: steel -> amber -> red
+    // Damage colour ramp for electrodes: pale amber -> orange -> red -> dark
+    // red. Values are log10(damage) relative to the current peak; undamaged
+    // metal is below the range and keeps the plain steel colour.
     damageLut_ = vtkSmartPointer<vtkLookupTable>::New();
     damageLut_->SetNumberOfTableValues(256);
     for (int i = 0; i < 256; i++) {
-        double t = i / 255.0;
-        double r, g, b;
-        if (t < 0.5) { double u = t / 0.5; r = 0.74 + u * (1.00 - 0.74); g = 0.76 + u * (0.62 - 0.76); b = 0.80 + u * (0.20 - 0.80); }
-        else { double u = (t - 0.5) / 0.5; r = 1.0 - u * 0.12; g = 0.62 - u * 0.47; b = 0.20 - u * 0.05; }
-        damageLut_->SetTableValue(i, r, g, b, 1.0);
+        static const double c[4][3] = {{1.00, 0.88, 0.50}, {1.00, 0.58, 0.16},
+                                       {0.86, 0.16, 0.10}, {0.45, 0.02, 0.06}};
+        double t = i / 255.0 * 3.0;
+        int k = std::min(int(t), 2);
+        double u = t - k;
+        damageLut_->SetTableValue(i, c[k][0] + u * (c[k + 1][0] - c[k][0]),
+                                  c[k][1] + u * (c[k + 1][1] - c[k][1]),
+                                  c[k][2] + u * (c[k + 1][2] - c[k][2]), 1.0);
     }
     damageLut_->SetRange(0.0, 1.0);
+    damageLut_->SetBelowRangeColor(0.74, 0.76, 0.80, 1.0);   // brushed steel
+    damageLut_->UseBelowRangeColorOn();
     damageLut_->Build();
+
+    // Temperature-rise ramp (inferno-like): cool metal dark, hot spots yellow
+    heatLut_ = vtkSmartPointer<vtkLookupTable>::New();
+    {
+        static const double v[][3] = {
+            {0.20, 0.20, 0.32}, {0.34, 0.06, 0.43}, {0.58, 0.15, 0.40},
+            {0.80, 0.26, 0.30}, {0.95, 0.47, 0.14}, {0.98, 0.73, 0.10},
+            {0.99, 0.98, 0.64}};
+        const int n = 7, N = 256;
+        heatLut_->SetNumberOfTableValues(N);
+        for (int i = 0; i < N; i++) {
+            double t = double(i) / (N - 1) * (n - 1);
+            int k = std::min(int(t), n - 2);
+            double u = t - k;
+            heatLut_->SetTableValue(i, v[k][0] + u * (v[k + 1][0] - v[k][0]),
+                                    v[k][1] + u * (v[k + 1][1] - v[k][1]),
+                                    v[k][2] + u * (v[k + 1][2] - v[k][2]), 1.0);
+        }
+        heatLut_->SetRange(0.0, 1.0);
+        heatLut_->Build();
+    }
+
+    // Colour bar for the surface field (heat-map mode) and a status line
+    surfBar_ = vtkSmartPointer<vtkScalarBarActor>::New();
+    surfBar_->SetNumberOfLabels(5);
+    surfBar_->SetPosition(0.84, 0.18);
+    surfBar_->SetWidth(0.08);
+    surfBar_->SetHeight(0.62);
+    surfBar_->SetBarRatio(0.22);
+    surfBar_->SetTextPad(4);
+    surfBar_->UnconstrainedFontSizeOn();
+    for (auto* tp : {surfBar_->GetTitleTextProperty(), surfBar_->GetLabelTextProperty()}) {
+        tp->SetColor(0.24, 0.24, 0.26);
+        tp->SetFontSize(12);
+        tp->ShadowOff(); tp->ItalicOff(); tp->BoldOff();
+        tp->SetFontFamilyToArial();
+    }
+    surfBar_->SetVisibility(false);
+    renderer_->AddViewProp(surfBar_);
+
+    infoText_ = vtkSmartPointer<vtkTextActor>::New();
+    infoText_->GetPositionCoordinate()->SetCoordinateSystemToNormalizedViewport();
+    infoText_->SetPosition(0.02, 0.965);
+    {
+        auto* tp = infoText_->GetTextProperty();
+        tp->SetColor(0.20, 0.20, 0.23);
+        tp->SetFontSize(13);
+        tp->SetFontFamilyToArial();
+        tp->ShadowOff();
+        tp->SetVerticalJustificationToTop();
+    }
+    infoText_->SetVisibility(false);
+    renderer_->AddViewProp(infoText_);
 
     gridActor_ = vtkSmartPointer<vtkActor>::New();
     gridSurface_ = vtkSmartPointer<vtkPolyData>::New();
@@ -229,37 +293,146 @@ void SimulationView3D::buildElectrodeSurface(const Grid3D& grid) {
     gridSurface_->DeepCopy(normals->GetOutput());
 }
 
-// Colour the surface by the damage of the nearest grid node (0..1). Without
-// damage the surface uses the plain steel colour.
+// Colour the electrode surface by a per-node field sampled from the solid
+// nodes around each surface point:
+//  - damage (sputtered fraction of the cell): log10, spanning 4 decades below
+//    the current peak, so the hit pattern is visible from the first impacts
+//    (~1e-16 at accel x1) up to cell failure. Undamaged metal stays steel.
+//  - temperature rise above ambient, linear from 0 to the current peak.
+// Without a field the surface uses the plain steel colour.
 void SimulationView3D::colourElectrodes(const Grid3D& grid) {
     auto* mapper = vtkPolyDataMapper::SafeDownCast(gridActor_->GetMapper());
-    double maxD = 0.0;
-    for (size_t i = 0; i < grid.totalCells; i++) maxD = std::max(maxD, grid.damage[i]);
-    if (!(showDamage_ || maxD > 1e-3) || gridSurface_->GetNumberOfPoints() == 0) {
+    SurfaceField field = surfaceField_;
+    if (field == SurfaceField::None) {
+        // Main view: damage colouring on request, or once it is substantial
+        double maxD = 0.0;
+        for (size_t i = 0; i < grid.totalCells; i++) maxD = std::max(maxD, grid.damage[i]);
+        if (showDamage_ || maxD > 1e-3) field = SurfaceField::Damage;
+    }
+    surfPeak_ = 0.0;
+    const vtkIdType n = gridSurface_->GetNumberOfPoints();
+    if (field == SurfaceField::None || n == 0) {
         mapper->ScalarVisibilityOff();
         return;
     }
-    const vtkIdType n = gridSurface_->GetNumberOfPoints();
-    auto dm = vtkSmartPointer<vtkFloatArray>::New();
-    dm->SetName("damage");
-    dm->SetNumberOfValues(n);
+    const bool dmg = field == SurfaceField::Damage;
+    const double Tamb = ThermalSolver3D::T_AMBIENT;
+    auto solid = [&](int ix, int iy, int iz) { return iz > 0 && grid.isBound[grid.idx(ix, iy, iz)]; };
+
+    std::vector<double> val(n, 0.0);
     for (vtkIdType i = 0; i < n; i++) {
         double p[3];
         gridSurface_->GetPoint(i, p);
-        // search the 2x2x2 neighbourhood for the most damaged solid node
         int ix = std::clamp(int(std::floor(p[0] / grid.dx)), 0, grid.nx - 2);
         int iy = std::clamp(int(std::floor(p[1] / grid.dy)), 0, grid.ny - 2);
         int iz = std::clamp(int(std::floor(p[2] / grid.dz)), 0, grid.nz - 2);
-        double best = 0.0;
-        for (int c = 0; c < 8; c++) {
-            size_t id = grid.idx(ix + (c & 1), iy + ((c >> 1) & 1), iz + ((c >> 2) & 1));
-            best = std::max(best, grid.damage[id]);
+        double best = 0.0, sum = 0.0;
+        int cnt = 0;
+        // 2x2x2 cell around the point; widen to 4x4x4 if it holds no metal
+        for (int r = 0; r < 2 && cnt == 0; r++) {
+            const int lo = -r, hi = 1 + r;
+            for (int dz = lo; dz <= hi; dz++)
+                for (int dy = lo; dy <= hi; dy++)
+                    for (int dx = lo; dx <= hi; dx++) {
+                        int jx = ix + dx, jy = iy + dy, jz = iz + dz;
+                        if (jx < 0 || jy < 0 || jz < 0 || jx >= grid.nx || jy >= grid.ny || jz >= grid.nz) continue;
+                        const size_t id = grid.idx(jx, jy, jz);
+                        // damage also counts nodes just eroded away (reset to 0 anyway)
+                        if (dmg) { best = std::max(best, grid.damage[id]); cnt += solid(jx, jy, jz); }
+                        else if (solid(jx, jy, jz)) { sum += grid.T_map[id] - Tamb; cnt++; }
+                    }
         }
-        dm->SetValue(i, static_cast<float>(std::min(best, 1.0)));
+        val[i] = dmg ? best : (cnt ? std::max(0.0, sum / cnt) : 0.0);
+        surfPeak_ = std::max(surfPeak_, val[i]);
     }
-    gridSurface_->GetPointData()->SetScalars(dm);
+
+    auto arr = vtkSmartPointer<vtkFloatArray>::New();
+    arr->SetName(dmg ? "damage" : "dT");
+    arr->SetNumberOfValues(n);
+    double lo, hi;
+    if (dmg) {
+        const double decades = 4.0;
+        hi = surfPeak_ > 0.0 ? std::log10(surfPeak_) : 0.0;
+        lo = hi - decades;
+        for (vtkIdType i = 0; i < n; i++)
+            arr->SetValue(i, static_cast<float>(val[i] > 0.0 ? std::log10(val[i]) : lo - 1.0));
+        damageLut_->SetRange(lo, hi);
+    } else {
+        lo = 0.0;
+        hi = surfPeak_ > 0.0 ? surfPeak_ : 1.0;
+        for (vtkIdType i = 0; i < n; i++) arr->SetValue(i, static_cast<float>(val[i]));
+        heatLut_->SetRange(lo, hi);
+    }
+    gridSurface_->GetPointData()->SetScalars(arr);
+    mapper->SetLookupTable(dmg ? damageLut_ : heatLut_);
+    mapper->SetScalarRange(lo, hi);
+    mapper->UseLookupTableScalarRangeOff();
     mapper->ScalarVisibilityOn();
     mapper->SetScalarModeToUsePointData();
+    gridSurface_->Modified();
+
+    // Colour bar in physical units (heat-map mode only)
+    if (surfaceField_ != SurfaceField::None) {
+        if (dmg) {
+            // Display copy of the ramp on a log axis so labels read in units
+            auto bar = vtkSmartPointer<vtkLookupTable>::New();
+            bar->DeepCopy(damageLut_);
+            bar->SetScaleToLog10();
+            const double top = surfPeak_ > 0.0 ? surfPeak_ : 1.0;
+            bar->SetRange(top * 1e-4, top);
+            surfBar_->SetLookupTable(bar);
+            surfBar_->SetTitle("Sputtered\nfraction\nof cell");
+            surfBar_->SetLabelFormat("%.0e");
+        } else {
+            surfBar_->SetLookupTable(heatLut_);
+            surfBar_->SetTitle("Temp.\nrise (K)");
+            surfBar_->SetLabelFormat(hi >= 100 ? "%.0f" : (hi >= 1 ? "%.2g" : "%.1e"));
+        }
+    }
+}
+
+// Status line of a heat-map view: step, peak value and the time each step
+// advances erosion / heating by (dt x Accel. Factor), so tiny values at
+// accel x1 are explained rather than looking like a frozen view.
+void SimulationView3D::updateInfoText(const Grid3D& grid) {
+    if (surfaceField_ == SurfaceField::None || !sim_) { infoText_->SetVisibility(false); return; }
+    const double stepTime = params_.dt * params_.accelFactor;
+    auto fmtTime = [](double t) {
+        char b[48];
+        if (t >= 3600.0 * 24) std::snprintf(b, sizeof b, "%.3g days", t / 86400.0);
+        else if (t >= 3600.0) std::snprintf(b, sizeof b, "%.3g h", t / 3600.0);
+        else if (t >= 1.0) std::snprintf(b, sizeof b, "%.3g s", t);
+        else if (t >= 1e-3) std::snprintf(b, sizeof b, "%.3g ms", t * 1e3);
+        else if (t >= 1e-6) std::snprintf(b, sizeof b, "%.3g us", t * 1e6);
+        else std::snprintf(b, sizeof b, "%.3g ns", t * 1e9);
+        return std::string(b);
+    };
+    char line1[160], line2[200];
+    if (surfaceField_ == SurfaceField::Damage) {
+        size_t removed = 0;
+        for (const auto& m : grid.originalGridMasks)
+            for (size_t i = 0; i < m.size() && i < grid.totalCells; i++) removed += m[i] && !grid.isBound[i];
+        std::snprintf(line1, sizeof line1, "Step %d   peak %.2e of a cell (fails at %.2g)   %zu cells eroded",
+                      sim_->getIteration(), surfPeak_, params_.cellFailThreshold, removed);
+    } else {
+        double maxT = ThermalSolver3D::T_AMBIENT;
+        for (size_t i = 0; i < grid.totalCells; i++)
+            if (grid.isBound[i]) maxT = std::max(maxT, grid.T_map[i]);
+        std::snprintf(line1, sizeof line1, "Step %d   peak T %.2f K   (rise %.2e K)",
+                      sim_->getIteration(), maxT, maxT - ThermalSolver3D::T_AMBIENT);
+    }
+    const bool off = (surfaceField_ == SurfaceField::Damage && params_.simMode == SimParams::Thermal) ||
+                     (surfaceField_ == SurfaceField::TemperatureRise && params_.simMode == SimParams::Erosion);
+    if (off)
+        std::snprintf(line2, sizeof line2, "Not computed in the current simulation mode");
+    else if (params_.accelFactor <= 1.0)
+        std::snprintf(line2, sizeof line2, "Accel. x1: each step = %s of grid time - raise Accel. Factor to see wear/heating",
+                      fmtTime(stepTime).c_str());
+    else
+        std::snprintf(line2, sizeof line2, "Accel. x%.3g: each step = %s of grid time",
+                      params_.accelFactor, fmtTime(stepTime).c_str());
+    infoText_->SetInput((std::string(line1) + "\n" + line2).c_str());
+    infoText_->SetVisibility(true);
 }
 
 // Particles as soft round splats in Apple system colours:
@@ -433,6 +606,8 @@ void SimulationView3D::refresh() {
     } else {
         gridActor_->SetVisibility(false);
     }
+    surfBar_->SetVisibility(showGrid_ && surfaceField_ != SurfaceField::None);
+    updateInfoText(grid);
 
     if (showParticles_) updateParticles(*sim_);
     particleActor_->SetVisibility(showParticles_);
@@ -447,7 +622,8 @@ void SimulationView3D::refresh() {
     if (!cameraInitialised_) {
         cameraInitialised_ = true;
         renderer_->ResetCamera();
-        setViewIso();
+        if (surfaceField_ != SurfaceField::None) setViewSection();
+        else setViewIso();
         return;
     }
     renderer_->ResetCameraClippingRange();
@@ -502,6 +678,27 @@ void SimulationView3D::setViewIso() {
     double n = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
     double pos[3] = {c[0] + d * dir[0] / n, c[1] + d * dir[1] / n, c[2] + d * dir[2] / n};
     double up[3] = {-1, 0, 0};   // with this up vector +z (beam) points right
+    animateCameraTo(pos, c, up);
+}
+
+void SimulationView3D::setViewSection() {
+    // The heat-map views cut away y < Ly/2 (CutAxis::Y), so look from -y at
+    // the section through the aperture axis, tilted towards downstream (+z)
+    // so the accel grid's downstream face is visible too. Beam runs left ->
+    // right.
+    if (!sim_) { resetCamera(); return; }
+    double c[3], d; frame(sim_->getGrid(), c, d);
+    // Frame the electrodes rather than the whole (long) domain
+    if (gridSurface_ && gridSurface_->GetNumberOfPoints() > 0) {
+        double b[6];
+        gridSurface_->GetBounds(b);
+        for (int k = 0; k < 3; k++) c[k] = 0.5 * (b[2 * k] + b[2 * k + 1]);
+        d = 3.8 * std::max({b[1] - b[0], b[3] - b[2], b[5] - b[4], 1e-3});
+    }
+    const double dir[3] = {0.22, -0.80, 0.55};
+    double nrm = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
+    double pos[3] = {c[0] + d * dir[0] / nrm, c[1] + d * dir[1] / nrm, c[2] + d * dir[2] / nrm};
+    double up[3] = {-1, 0, 0};
     animateCameraTo(pos, c, up);
 }
 

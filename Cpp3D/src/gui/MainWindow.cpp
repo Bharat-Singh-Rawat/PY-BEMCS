@@ -83,16 +83,13 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
             view3D_, &SimulationView3D::setSlicePosition);
     connect(controlPanel_, &ControlPanel::cutPlaneToggled,
             [this](bool on) {
+                // The heat-map docks keep their own fixed half-section.
                 view3D_->setCutPlaneEnabled(on);
-                sputterView_->setCutPlaneEnabled(on);
-                thermalView_->setCutPlaneEnabled(on);
             });
     connect(controlPanel_, &ControlPanel::cutAxisChanged,
             [this](int idx) {
                 auto axis = static_cast<SimulationView3D::CutAxis>(idx);
                 view3D_->setCutAxis(axis);
-                sputterView_->setCutAxis(axis);
-                thermalView_->setCutAxis(axis);
             });
 
     // ── Simulation worker thread ───────────────────────────────────────
@@ -147,9 +144,7 @@ void MainWindow::setupMenuBar() {
     auto cutAction = viewMenu->addAction("Cut Plane (Half Section)");
     cutAction->setCheckable(true);
     connect(cutAction, &QAction::toggled, [this](bool on) {
-        view3D_->setCutPlaneEnabled(on);
-        if (sputterView_) sputterView_->setCutPlaneEnabled(on);
-        if (thermalView_) thermalView_->setCutPlaneEnabled(on);
+        view3D_->setCutPlaneEnabled(on);   // heat-map docks stay sectioned
         logMessage(on ? "Cut plane enabled" : "Cut plane disabled");
     });
     auto cutXAction = viewMenu->addAction("Cut Along X");
@@ -214,13 +209,14 @@ void MainWindow::setupContourDocks() {
     // Sputtering contour map dock
     sputterDock_ = new QDockWidget("Sputtering / Damage Map", this);
     sputterView_ = new SimulationView3D();
-    sputterView_->setShowGrid(true);   // show grid geometry coloured by damage
+    // Electrodes coloured by sputter damage (log scale relative to the peak),
+    // cut through the aperture axis so the barrels and downstream face show.
+    sputterView_->setShowGrid(true);
     sputterView_->setShowParticles(false);
-    sputterView_->setShowDamage(true);
     sputterView_->setShowPotential(false);
-    // XZ slice (beam axis horizontal) at Y=centre so grid surfaces are visible
-    sputterView_->setSlicePlane(SimulationView3D::SlicePlane::XZ);
-    sputterView_->setSlicePosition(0.5);
+    sputterView_->setCutAxis(SimulationView3D::CutAxis::Y);
+    sputterView_->setCutPlaneEnabled(true);
+    sputterView_->setSurfaceField(SimulationView3D::SurfaceField::Damage);
     sputterDock_->setWidget(sputterView_);
     addDockWidget(Qt::RightDockWidgetArea, sputterDock_);
     sputterDock_->setMinimumWidth(350);
@@ -228,13 +224,15 @@ void MainWindow::setupContourDocks() {
     // Thermal contour map dock
     thermalDock_ = new QDockWidget("Temperature Map", this);
     thermalView_ = new SimulationView3D();
-    thermalView_->setShowGrid(true);   // show grid geometry alongside temperature slice
+    // Electrodes coloured by their temperature rise (auto-ranged). The grid
+    // temperature only lives in the metal, so a slice through the vacuum
+    // would just show ambient.
+    thermalView_->setShowGrid(true);
     thermalView_->setShowParticles(false);
-    thermalView_->setShowTemperature(true);
     thermalView_->setShowPotential(false);
-    // XZ slice (beam axis horizontal) at Y=centre so thermal gradients are visible
-    thermalView_->setSlicePlane(SimulationView3D::SlicePlane::XZ);
-    thermalView_->setSlicePosition(0.5);
+    thermalView_->setCutAxis(SimulationView3D::CutAxis::Y);
+    thermalView_->setCutPlaneEnabled(true);
+    thermalView_->setSurfaceField(SimulationView3D::SurfaceField::TemperatureRise);
     thermalDock_->setWidget(thermalView_);
     addDockWidget(Qt::RightDockWidgetArea, thermalDock_);
     thermalDock_->setMinimumWidth(350);
@@ -281,8 +279,8 @@ void MainWindow::onBuildDomain() {
         v->updateFromSimulator(simulator_, currentParams_);
     }
     view3D_->setViewIso();
-    sputterView_->setViewXZ();
-    thermalView_->setViewXZ();
+    sputterView_->setViewSection();
+    thermalView_->setViewSection();
 
     // Reset erosion map (no erosion has occurred yet after a fresh build)
     erosionMap_->clear();
@@ -408,6 +406,12 @@ void MainWindow::onStartStop(bool running) {
             logMessage("WARNING: neutralizer turned on after Build Domain - rebuild the "
                        "domain so the downstream boundary floats, or electrons will be "
                        "swept out of the domain.");
+        if (currentParams_.accelFactor <= 1.0)
+            logMessage(QString("Note: Accel. Factor = 1, so each step advances erosion and heating "
+                               "by only %1 s of real time; the Sputtering and Temperature maps "
+                               "will show where it happens but tiny magnitudes. Raise Accel. "
+                               "Factor (e.g. 1e9) to watch the grids wear and heat up.")
+                           .arg(currentParams_.dt, 0, 'g', 3));
         simThread_->setParams(currentParams_, controlPanel_->stepsPerFrame());
         simThread_->start();
         statusBar()->showMessage("Simulation running...");

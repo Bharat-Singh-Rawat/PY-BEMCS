@@ -137,6 +137,13 @@ void ControlPanel::setupUI() {
     row = createSpinRow("Neutral Dens (m-3):", spinNeutralDens_, 1e18, 1e22, 1e20, 1e19, 0);
     mainLay->addLayout(row);
     row = createSpinRow("Accel. Factor:", spinAccel_, 1, 1e16, 1, 1e12, 0);
+    spinAccel_->setToolTip("Time acceleration for grid erosion and heating.\n"
+                           "Each PIC step advances sputter damage and grid temperature\n"
+                           "by dt x this factor. At 1 a step is ~1 ns of real time, so\n"
+                           "damage stays ~1e-13 of a cell and the grids warm by microkelvin;\n"
+                           "the Sputtering / Temperature maps then show the pattern but\n"
+                           "not visible wear. Try 1e9 (1 s per step) to 1e12 for erosion\n"
+                           "you can watch. It does not change the ion optics.");
     mainLay->addLayout(row);
     row = createSpinRow("Cell Fail Thresh:", spinThresh_, 0.01, 10, 1.0, 0.1, 2);
     spinThresh_->setToolTip("A cell is removed once this fraction of its atoms\n"
