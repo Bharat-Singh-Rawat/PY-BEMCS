@@ -1,6 +1,7 @@
 #include "core/Simulator3D.h"
 #include "core/Constants.h"
 #include <cmath>
+#include <cstdio>
 #include <algorithm>
 #include <functional>
 #include <numeric>
@@ -114,7 +115,13 @@ bool Simulator3D::step(const SimParams& params) {
     // ── A. Inject particles ────────────────────────────────────────────
     particleMgr_.injectIons(ions_, grid_, p);
     particleMgr_.injectSourceElectrons(electrons_, grid_, p);
-    particleMgr_.injectNeutralizerElectrons(electrons_, grid_, p);
+    if (p.neutRate > 0) {
+        const auto np = resolveNeutralizer(p, grid_);
+        SimParams pn = p;
+        pn.neutX_mm = np.z_mm;
+        pn.neutR_mm = np.r_mm;
+        particleMgr_.injectNeutralizerElectrons(electrons_, grid_, pn);
+    }
 
     // ── B. Accumulate charge density ───────────────────────────────────
     grid_.clearRho();
@@ -174,9 +181,64 @@ bool Simulator3D::step(const SimParams& params) {
     return remeshed;
 }
 
+Simulator3D::NeutralizerPlacement
+Simulator3D::resolveNeutralizer(const SimParams& params, const Grid3D& grid) {
+    NeutralizerPlacement out;
+    // Report lengths in the units the user typed (undo dimensional scaling).
+    const double s = params.dimScaleFactor > 0.0 ? params.dimScaleFactor : 1.0;
+    auto mm = [s](double v) {
+        char b[32]; std::snprintf(b, sizeof b, "%.3g", v * s); return std::string(b);
+    };
+
+    // Exit face of the last grid (same convention as updatePlumeModel).
+    double zExit = 0.0;
+    if (!params.grids.empty()) {
+        zExit = params.firstGridZ_mm;
+        for (size_t i = 0; i < params.grids.size(); i++) {
+            zExit += params.grids[i].thickness_mm;
+            if (i + 1 < params.grids.size()) zExit += params.grids[i].gap_mm;
+        }
+    }
+
+    // Allowed plane: one cell past the grids to one cell inside z = Lz.
+    const double zMax = grid.Lz - grid.dz;
+    const double zMin = std::min(zExit + grid.dz, zMax);
+    if (zExit + grid.dz > zMax)
+        out.warning += "Lz leaves no room downstream of the grids for the "
+                       "neutralizer (last grid exit at " + mm(zExit) + " mm). ";
+
+    if (params.neutX_mm <= 0.0) {
+        out.z_mm = std::clamp(zExit + 0.9 * (grid.Lz - zExit), zMin, zMax);
+    } else if (params.neutX_mm < zMin || params.neutX_mm > zMax) {
+        out.z_mm = std::clamp(params.neutX_mm, zMin, zMax);
+        out.warning += "Neutralizer Z " + mm(params.neutX_mm) +
+                       " mm is outside the downstream region [" + mm(zMin) +
+                       ", " + mm(zMax) + "] mm; using " + mm(out.z_mm) + " mm. ";
+    } else {
+        out.z_mm = params.neutX_mm;
+    }
+
+    // Keep the injection disc inside the transverse domain.
+    double rMax = 0.5 * std::min(grid.Lx, grid.Ly) - grid.dx;
+    if (rMax <= 0.0) rMax = 0.5 * std::min(grid.Lx, grid.Ly);
+
+    if (params.neutR_mm <= 0.0) {
+        out.r_mm = rMax;
+    } else if (params.neutR_mm > rMax) {
+        out.r_mm = rMax;
+        out.warning += "Neutralizer radius " + mm(params.neutR_mm) +
+                       " mm exceeds the domain half-width; using " + mm(rMax) + " mm. ";
+    } else {
+        out.r_mm = params.neutR_mm;
+    }
+    return out;
+}
+
 void Simulator3D::updatePlumeModel(const SimParams& p) {
     grid_.plumeDensity = 0.0;
-    if (!p.plumeElectrons || p.grids.empty()) return;
+    // The particle neutralizer supplies the plume electrons itself; keeping
+    // the Boltzmann fluid as well would neutralise the beam twice.
+    if (!p.plumeElectrons || p.neutRate > 0 || p.grids.empty()) return;
 
     // Exit face of the last grid
     double z = p.firstGridZ_mm;

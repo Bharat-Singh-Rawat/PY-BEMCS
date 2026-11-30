@@ -97,6 +97,8 @@ private:
     // Neutralizer
     QSpinBox* spinNeutRate_;
     QDoubleSpinBox* spinNeutTemp_;
+    QDoubleSpinBox* spinNeutZ_;   // 0 = Auto
+    QDoubleSpinBox* spinNeutR_;   // 0 = Auto
 
     // Domain
     QDoubleSpinBox* spinLx_, *spinLy_, *spinLz_;

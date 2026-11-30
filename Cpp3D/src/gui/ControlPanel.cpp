@@ -226,11 +226,28 @@ void ControlPanel::setupUI() {
     spinNeutRate_ = new QSpinBox();
     spinNeutRate_->setRange(0, 1000);
     spinNeutRate_->setValue(0);
+    spinNeutRate_->setToolTip("Macro-electrons injected per step (0 = off).\n"
+                              "When on, particle electrons replace the Boltzmann plume\n"
+                              "fluid downstream of the grids.");
     neutRow1->addWidget(lblNR);
     neutRow1->addWidget(spinNeutRate_);
     mainLay->addLayout(neutRow1);
 
     row = createSpinRow("Electron Temp (eV):", spinNeutTemp_, 0.1, 50, 5.0, 0.5, 1);
+    mainLay->addLayout(row);
+
+    row = createSpinRow("Z position (mm):", spinNeutZ_, 0.0, 200, 0.0, 0.5, 2);
+    spinNeutZ_->setSpecialValueText("Auto");
+    spinNeutZ_->setToolTip("Injection plane along the beam.\n"
+                           "Auto = 90% of the way from the last grid exit to the\n"
+                           "downstream face. Values outside that region are clamped\n"
+                           "(see the log after Build Domain).");
+    mainLay->addLayout(row);
+
+    row = createSpinRow("Radius (mm):", spinNeutR_, 0.0, 100, 0.0, 0.1, 2);
+    spinNeutR_->setSpecialValueText("Auto");
+    spinNeutR_->setToolTip("Injection radius about the beam axis.\n"
+                           "Auto = domain half-width. Larger values are clamped.");
     mainLay->addLayout(row);
 
     mainLay->addSpacing(10);
@@ -474,6 +491,9 @@ SimParams ControlPanel::getParams() const {
     // Neutralizer
     p.neutRate         = spinNeutRate_->value();
     p.neutElectronTemp = spinNeutTemp_->value();
+    // GUI 0 ("Auto") -> SimParams auto sentinel; it stays <= 0 after scaling.
+    p.neutX_mm = spinNeutZ_->value() > 0.0 ? spinNeutZ_->value() : -1.0;
+    p.neutR_mm = spinNeutR_->value() > 0.0 ? spinNeutR_->value() : -1.0;
 
     // Domain (physical values — scaling applied below)
     p.Lx = spinLx_->value();

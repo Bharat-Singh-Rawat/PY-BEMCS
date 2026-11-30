@@ -8,6 +8,7 @@
 #include "SputteringModel.h"
 #include "ThermalSolver3D.h"
 #include <atomic>
+#include <string>
 
 namespace BEMCS {
 
@@ -19,6 +20,18 @@ namespace BEMCS {
 // ============================================================================
 class Simulator3D {
 public:
+    // Where the particle neutralizer injects electrons, after resolving the
+    // "auto" (<= 0) settings and clamping explicit ones so that every
+    // electron starts inside the domain and downstream of the grids.
+    // `warning` is non-empty when a user value had to be clamped.
+    struct NeutralizerPlacement {
+        double z_mm = 0.0;
+        double r_mm = 0.0;
+        std::string warning;
+    };
+    static NeutralizerPlacement resolveNeutralizer(const SimParams& params,
+                                                   const Grid3D& grid);
+
     Simulator3D();
 
     // Build the simulation domain from parameters
