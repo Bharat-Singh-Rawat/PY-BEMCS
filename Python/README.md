@@ -317,15 +317,15 @@ The simulator is driven by JSON configuration files located in `configurations/`
 
 ## 📄 License & Citation
 
-This project is licensed under the **Creative Commons Attribution-NonCommercial 4.0 International License (CC BY-NC 4.0)**.
+The source code is licensed under the **GNU General Public License v3.0** (see [`LICENSE`](../LICENSE)); documentation and figures under **CC BY 4.0** (see [`LICENSE-DOCS.md`](../LICENSE-DOCS.md)). Releases up to PY-BEMCS v2.1.1 were published under CC BY-NC 4.0.
 
 ```bibtex
 @software{PY-BEMCS,
-  author       = {Bharat Singh Rawat and Nick Magrin},
-  title        = {Python Beam Extraction and Monte Carlo Simulator (PY-BEMCS)},
-  year         = {2026},
-  publisher    = {GitHub},
-  journal      = {GitHub repository},
-  howpublished = {\url{https://github.com/Bharat-Singh-Rawat/PY-BEMCS}},
+  author    = {Rawat, Bharat Singh and Magrin, Nicola},
+  title     = {{PY-BEMCS}: Python Beam Extraction and Monte Carlo Simulator},
+  year      = {2026},
+  publisher = {Zenodo},
+  doi       = {10.5281/zenodo.19375421},
+  url       = {https://doi.org/10.5281/zenodo.19375421}
 }
 ```

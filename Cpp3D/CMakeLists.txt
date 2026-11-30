@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(PYBEMCS3D VERSION 2.0.1 LANGUAGES CXX)
+project(PYBEMCS3D VERSION 2.0.2 LANGUAGES CXX)
 
 # Version string shown in the app (About dialog). CI passes the release tag's
 # version (e.g. -DPYBEMCS_VERSION=2.0.1); local builds use PROJECT_VERSION.
