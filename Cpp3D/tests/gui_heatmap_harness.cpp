@@ -2,7 +2,7 @@
 // same refreshViews() path the worker thread uses, and saves the sputtering /
 // thermal / erosion docks to PNG at chosen steps. Not part of the app.
 //
-//   gui_heatmap_harness OUTDIR STEP1 [STEP2 ...] [--accel F]
+//   gui_heatmap_harness OUTDIR STEP1 [STEP2 ...] [--accel F] [--erosion-only]
 //
 // Built only with -DBUILD_GUI_HARNESS=ON.
 #include "gui/MainWindow.h"
@@ -25,7 +25,7 @@
 namespace BEMCS {
 class HeatmapHarness {
 public:
-    static void run(MainWindow& w, const QString& dir, QList<int> steps, double accel) {
+    static void run(MainWindow& w, const QString& dir, QList<int> steps, double accel, bool erosionOnly) {
         QDir().mkpath(dir);
         // The window is on a real display: ignore stray mouse/keyboard input
         // so a click on it cannot move the cameras during the capture.
@@ -39,6 +39,7 @@ public:
             while (w.simulator_.getIteration() < target) {
                 w.currentParams_ = w.paramsFromPanel();
                 if (accel > 0) w.currentParams_.accelFactor = accel;
+                if (erosionOnly) w.currentParams_.simMode = SimParams::Erosion;
                 const int n = std::min(batch, target - w.simulator_.getIteration());
                 for (int i = 0; i < n; i++) w.simulator_.step(w.currentParams_);
                 w.refreshViews();               // same call as onBatchFinished
@@ -76,7 +77,7 @@ public:
                 std::printf("  camera %s: %.2f %.2f %.2f\n", v == w.sputterView_ ? "sputter" : "thermal", cp[0], cp[1], cp[2]);
             }
             shot(w.sputterDock_, w.sputterView_, "sputter");
-            shot(w.thermalDock_, w.thermalView_, "thermal");
+            if (!erosionOnly) shot(w.thermalDock_, w.thermalView_, "thermal");
             shot(w.erosionDock_, w.erosionMap_, "erosion");
             w.sputterDock_->raise();
         }
@@ -96,13 +97,15 @@ int main(int argc, char* argv[]) {
     if (a.size() < 3) { std::fprintf(stderr, "usage: %s OUTDIR STEP... [--accel F]\n", argv[0]); return 2; }
     QList<int> steps;
     double accel = -1;
+    bool erosionOnly = false;
     for (int i = 2; i < a.size(); i++) {
         if (a[i] == "--accel" && i + 1 < a.size()) accel = a[++i].toDouble();
+        else if (a[i] == "--erosion-only") erosionOnly = true;
         else steps << a[i].toInt();
     }
     BEMCS::MainWindow w;
     w.resize(1500, 920);
     w.show();
-    QTimer::singleShot(800, &w, [&]() { BEMCS::HeatmapHarness::run(w, a[1], steps, accel); });
+    QTimer::singleShot(800, &w, [&]() { BEMCS::HeatmapHarness::run(w, a[1], steps, accel, erosionOnly); });
     return app.exec();
 }
