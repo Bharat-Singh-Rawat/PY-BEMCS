@@ -1,5 +1,9 @@
 cmake_minimum_required(VERSION 3.20)
-project(PYBEMCS3D VERSION 1.0.0 LANGUAGES CXX)
+project(PYBEMCS3D VERSION 2.0.1 LANGUAGES CXX)
+
+# Version string shown in the app (About dialog). CI passes the release tag's
+# version (e.g. -DPYBEMCS_VERSION=2.0.1); local builds use PROJECT_VERSION.
+set(PYBEMCS_VERSION "${PROJECT_VERSION}" CACHE STRING "Version string shown in the app")
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -157,6 +161,8 @@ add_executable(${PROJECT_NAME}
 target_include_directories(${PROJECT_NAME} PRIVATE
     ${CMAKE_SOURCE_DIR}/src
 )
+target_compile_definitions(${PROJECT_NAME} PRIVATE
+    PYBEMCS_VERSION="${PYBEMCS_VERSION}")
 
 # ── Link libraries ──────────────────────────────────────────────────────────
 target_link_libraries(${PROJECT_NAME} PRIVATE

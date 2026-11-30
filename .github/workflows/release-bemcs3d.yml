@@ -43,6 +43,7 @@ jobs:
           cmake -S Cpp3D -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
           -DCMAKE_PREFIX_PATH="$CONDA_PREFIX" -DBUILD_GUI=ON -DUSE_VTK=ON
           -DUSE_OCCT=ON -DUSE_OPENMP=ON -DBUILD_TESTS=ON
+          -DPYBEMCS_VERSION="$VERSION"
       - name: Build
         run: cmake --build build -j 4
       - name: Physics tests
@@ -81,6 +82,7 @@ jobs:
           -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl
           -DCMAKE_PREFIX_PATH="$PREFIX" -DBUILD_GUI=ON -DUSE_VTK=ON
           -DUSE_OCCT=ON -DUSE_OPENMP=ON -DBUILD_TESTS=OFF
+          -DPYBEMCS_VERSION="$VERSION"
       - name: Build
         run: cmake --build build -j 4
       - name: Stage (executable, DLLs, Qt plugins)

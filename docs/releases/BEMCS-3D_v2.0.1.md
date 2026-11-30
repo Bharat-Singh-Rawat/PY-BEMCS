@@ -19,6 +19,9 @@ In 2.0.0 the neutralizer injected electrons at a fixed z = 9 mm and r = 3 mm, wh
 - While the particle neutralizer runs, the Boltzmann plume-electron fluid is switched off, so the beam is not neutralised twice.
 - The neutralizer stays off by default (rate 0); the default downstream electrons remain the Boltzmann plume fluid, which is not drawn as particles.
 
+### About dialog version
+The About dialog showed version 1.0.0 in 2.0.0. The version now comes from the build (the release tag in CI).
+
 New physics test: neutralizer placement, clamping and plume hand-off.
 
 ## Citation
