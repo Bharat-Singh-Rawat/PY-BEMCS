@@ -9,7 +9,7 @@ authors:
     given-names: Nicola
 version: 2.0.2
 date-released: "2026-11-30"
-license: GPL-3.0-only
+license: PolyForm-Noncommercial-1.0.0
 doi: 10.5281/zenodo.19375421
 identifiers:
   - type: doi
@@ -18,7 +18,7 @@ identifiers:
 repository-code: "https://github.com/Bharat-Singh-Rawat/PY-BEMCS"
 url: "https://github.com/Bharat-Singh-Rawat/PY-BEMCS"
 abstract: >-
-  PY-BEMCS is an open-source particle-in-cell and Monte Carlo code for ion
+  PY-BEMCS is a source-available particle-in-cell and Monte Carlo code for ion
   extraction optics of gridded ion thrusters and ion sources. The PYBEMCS-3D
   C++ code adds a 3D electrostatic PIC solver with charge-exchange collisions,
   secondary electron emission, angle-dependent sputtering, grid erosion and

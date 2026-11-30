@@ -1,4 +1,4 @@
-**PYBEMCS-3D 2.0.2** changes the licence to the **GNU GPL-3.0** and makes the code citable with a DOI. The software itself is the same as 2.0.1.
+**PYBEMCS-3D 2.0.2** moves the code to a software licence for non-commercial use, adds a commercial licence, and makes the code citable with a DOI. The software itself is the same as 2.0.1.
 
 ## Download
 
@@ -9,10 +9,11 @@
 
 Qt 6, VTK 9 and OpenCASCADE are bundled; nothing else to install. To build from source, see [`Cpp3D/README.md`](https://github.com/Bharat-Singh-Rawat/PY-BEMCS/blob/main/Cpp3D/README.md).
 
-## Licence: now GPL-3.0
-- The source code is now licensed under the **GNU General Public License v3.0** (`LICENSE`). You may use, study, modify and redistribute it, including commercially. If you distribute modified versions, they must be released under the GPL-3.0 with their source code.
-- Documentation, figures and animations are licensed under **CC BY 4.0** (`LICENSE-DOCS.md`).
-- Releases up to 2.0.1 were published under CC BY-NC 4.0 and remain available under those terms.
+## Licence: free for academics, commercial licence on request
+- The source code is now licensed under the **PolyForm Noncommercial License 1.0.0** (`LICENSE`), replacing CC BY-NC 4.0. The terms are the same in spirit: free for universities, public research organisations, students and personal use. PolyForm is written for software, with a patent licence and a warranty disclaimer.
+- **Commercial use requires a commercial licence** (`COMMERCIAL-LICENSE.md`). Contact bharat.bharat22@gmail.com.
+- Documentation, figures and animations stay under **CC BY-NC 4.0** (`LICENSE-DOCS.md`).
+- Releases up to 2.0.1 remain available under CC BY-NC 4.0.
 
 ## Citation
 - `CITATION.cff`: GitHub shows a **Cite this repository** button on the repository page.

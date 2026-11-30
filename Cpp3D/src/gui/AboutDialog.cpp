@@ -22,7 +22,7 @@ namespace BEMCS {
 
 namespace {
 const char* kRepoUrl = "https://github.com/Bharat-Singh-Rawat/PY-BEMCS";
-const char* kLicenseUrl = "https://www.gnu.org/licenses/gpl-3.0.html";
+const char* kLicenseUrl = "https://polyformproject.org/licenses/noncommercial/1.0.0";
 
 const char* kBibtex =
     "@software{PY-BEMCS,\n"
@@ -129,14 +129,16 @@ AboutDialog::AboutDialog(QWidget* parent) : QDialog(parent) {
 
     // ── License ────────────────────────────────────────────────────────
     tabs->addTab(richLabel(QString(
-        "<p>PY-BEMCS is free software, licensed under the <b>GNU General Public License "
-        "v3.0</b> (GPL-3.0). Copyright © 2026 Bharat Singh Rawat and Nicola Magrin.</p>"
-        "<p>You may use, study, modify and redistribute it, including commercially. If you "
-        "distribute modified versions, they must be released under the GPL-3.0 with their "
-        "source code. If you use it in research, please cite it (see the Cite tab).</p>"
-        "<p>Documentation and figures are licensed under CC BY 4.0.</p>"
-        "<p>This program is distributed WITHOUT ANY WARRANTY; without even the implied "
-        "warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.</p>"
+        "<p>PY-BEMCS is free for academic and other non-commercial use under the "
+        "<b>PolyForm Noncommercial License 1.0.0</b>. Copyright © 2026 Bharat Singh Rawat "
+        "and Nicola Magrin.</p>"
+        "<p>Universities, public research organisations, students and personal projects may "
+        "use, modify and share it free of charge. If you use it in research, please cite it "
+        "(see the Cite tab).</p>"
+        "<p><b>Commercial use requires a commercial licence</b> (use by or for a company, "
+        "consulting, products or services). Contact <a href='mailto:bharat.bharat22@gmail.com'>bharat.bharat22@gmail.com</a>.</p>"
+        "<p>Documentation and figures are licensed under CC BY-NC 4.0.</p>"
+        "<p>The software is provided “as is”, without warranty of any kind.</p>"
         "<p>Full license text: <a href='%1'>%1</a><br>"
         "and the <a href='%2/blob/main/LICENSE'>LICENSE</a> file in the repository.</p>")
         .arg(kLicenseUrl, kRepoUrl)), "License");
