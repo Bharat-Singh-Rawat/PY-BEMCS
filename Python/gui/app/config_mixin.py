@@ -82,6 +82,8 @@ class ConfigMixin:
         if "hole_boundary_dist_mm" in self.inputs:
             self.inputs["hole_boundary_dist_mm"].setValue(_auto_hdist)
 
+        if hasattr(self, 'chk_boltzmann_plume'):
+            self.chk_boltzmann_plume.setChecked(False)
         self.chk_neut_match_ion.setChecked(False)
         self.inputs["neut_rate"].setValue(30.0)
         self.inputs["neut_rate"].setEnabled(True)
@@ -341,7 +343,26 @@ class ConfigMixin:
     def _on_neut_match_toggled(self, state):
         """Enable or disable manual neutralizer injection rate when matched to ion rate."""
         is_matched = bool(state)
-        self.inputs["neut_rate"].setEnabled(not is_matched)
+        is_boltz = bool(getattr(self, 'chk_boltzmann_plume', None) and self.chk_boltzmann_plume.isChecked())
+        self.inputs["neut_rate"].setEnabled((not is_matched) and (not is_boltz))
+
+    def _on_boltzmann_plume_toggled(self, state):
+        """Enable/disable kinetic neutralizer controls when Boltzmann plume mode is active."""
+        is_boltz = bool(state)
+        kinetic_enabled = not is_boltz
+        if hasattr(self, 'chk_neut_match_ion'):
+            self.chk_neut_match_ion.setEnabled(kinetic_enabled)
+        if hasattr(self, 'chk_neut_mid_plume'):
+            self.chk_neut_mid_plume.setEnabled(kinetic_enabled)
+        if hasattr(self, 'inputs'):
+            if "neut_rate" in self.inputs:
+                is_matched = bool(getattr(self, 'chk_neut_match_ion', None) and self.chk_neut_match_ion.isChecked())
+                self.inputs["neut_rate"].setEnabled(kinetic_enabled and (not is_matched))
+            if "neut_x" in self.inputs:
+                is_mid = bool(getattr(self, 'chk_neut_mid_plume', None) and self.chk_neut_mid_plume.isChecked())
+                self.inputs["neut_x"].setEnabled(kinetic_enabled and (not is_mid))
+            if "neut_r" in self.inputs:
+                self.inputs["neut_r"].setEnabled(kinetic_enabled)
 
     def _validate_neut_x(self):
         """Warn and clamp neutralizer distance from last grid exit to [0, Lx - x_exit]."""
@@ -582,12 +603,19 @@ class ConfigMixin:
         self.spin_rf_amp.setValue(rf["rf_amp"])
 
         neut = config.get("neutralizer", {})
+        boltz_plume = bool(neut.get("boltzmann_plume", False))
+        if hasattr(self, 'chk_boltzmann_plume'):
+            self.chk_boltzmann_plume.blockSignals(True)
+            self.chk_boltzmann_plume.setChecked(boltz_plume)
+            self.chk_boltzmann_plume.blockSignals(False)
         neut_matched = bool(neut.get("neut_match_ion", False))
         self.chk_neut_match_ion.setChecked(neut_matched)
         self.inputs["neut_rate"].setValue(neut.get("neut_rate", 30.0))
-        self.inputs["neut_rate"].setEnabled(not neut_matched)
+        self.inputs["neut_rate"].setEnabled((not neut_matched) and (not boltz_plume))
         self.inputs["Te"].setValue(neut.get("Te", 2.0))
         self.inputs["neut_r"].setValue(neut.get("neut_r", adv.get("neut_r", 1.5)))
+        if hasattr(self, '_on_boltzmann_plume_toggled'):
+            self._on_boltzmann_plume_toggled(boltz_plume)
 
         had_sweep = getattr(self, "sweep_config", None) is not None or getattr(self, "sweep_mode_armed", False)
         self._loading_config = True
@@ -647,7 +675,7 @@ class ConfigMixin:
             self.chk_neut_mid_plume.blockSignals(True)
             self.chk_neut_mid_plume.setChecked(neut_mid)
             self.chk_neut_mid_plume.blockSignals(False)
-        self.inputs["neut_x"].setEnabled(not neut_mid)
+        self.inputs["neut_x"].setEnabled((not neut_mid) and (not boltz_plume))
 
         if grids:
             upstream = self.inputs["upstream_gap_mm"].value()
@@ -834,6 +862,7 @@ class ConfigMixin:
         x_exit, _ = self._get_current_x_exit_and_Lx() if hasattr(self, '_get_current_x_exit_and_Lx') else (0.0, 20.0)
         neut_dist_val = float(inputs["neut_x"].value()) if "neut_x" in inputs else 0.0
         cfg["neutralizer"] = {
+            "boltzmann_plume": bool(self.chk_boltzmann_plume.isChecked()) if hasattr(self, "chk_boltzmann_plume") else False,
             "neut_rate": neut_rate_num,
             "neut_match_ion": bool(self.chk_neut_match_ion.isChecked()) if hasattr(self, "chk_neut_match_ion") else False,
             "neut_mid_plume": bool(self.chk_neut_mid_plume.isChecked()) if hasattr(self, "chk_neut_mid_plume") else False,
@@ -1017,6 +1046,7 @@ class ConfigMixin:
         params["rf_grid_idx"] = self.combo_rf_grid.currentIndex()
         params["rf_freq"] = self.spin_rf_freq.value()
         params["rf_amp"] = self.spin_rf_amp.value()
+        params["boltzmann_plume"] = bool(getattr(self, "chk_boltzmann_plume", None) and self.chk_boltzmann_plume.isChecked())
         params["neut_match_ion"] = self.chk_neut_match_ion.isChecked()
         params["neut_mid_plume"] = bool(getattr(self, "chk_neut_mid_plume", None) and self.chk_neut_mid_plume.isChecked())
         x_exit_cur, Lx_cur = self._get_current_x_exit_and_Lx() if hasattr(self, '_get_current_x_exit_and_Lx') else (0.0, 20.0)

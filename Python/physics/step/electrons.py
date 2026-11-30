@@ -93,8 +93,9 @@ def step_electrons(sim, ctx: StepContext):
                 sim.e_vz[:n_alive_e] = e_vz[alive_e]
                 sim.num_e = n_alive_e
 
-    neut_match_ion = params.get('neut_match_ion', False)
-    if neut_match_ion:
+    if params.get('boltzmann_plume', False):
+        num_e_neut = 0
+    elif params.get('neut_match_ion', False):
         num_e_neut = int(round(sim.transmitted_ions_step))
     else:
         num_e_neut = int(params.get('neut_rate', 30))

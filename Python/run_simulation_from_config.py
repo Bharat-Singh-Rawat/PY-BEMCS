@@ -74,6 +74,7 @@ def parse_config(config_path='config.json'):
     # --- Advanced settings ---
     adv = config.get('advanced', {})
     neut = config.get('neutralizer', {})
+    params['boltzmann_plume'] = bool(neut.get('boltzmann_plume', False))
     params['neut_rate'] = neut.get('neut_rate', 30.0)
     params['neut_match_ion'] = bool(neut.get('neut_match_ion', False))
     params['Te'] = neut.get('Te', 2.0)
@@ -161,6 +162,7 @@ def parse_config(config_path='config.json'):
 
     # --- Neutralizer ---
     neut_cfg = config.get('neutralizer', {})
+    params['boltzmann_plume'] = bool(neut_cfg.get('boltzmann_plume', False))
     params['neut_rate'] = neut_cfg.get('neut_rate', 0)
     params['neut_match_ion'] = bool(neut_cfg.get('neut_match_ion', False))
     params['Te'] = neut_cfg.get('Te', 5.0)

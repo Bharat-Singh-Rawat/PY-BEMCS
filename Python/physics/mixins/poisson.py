@@ -47,6 +47,8 @@ class PoissonMixin(PoissonCPUMixin, PoissonGPUMixin):
         nr_direct_duration = int(params.get('poisson_nr_direct_duration', 50))
         max_iters_nr = int(params.get('poisson_newton_max_iters', 15))
 
+        self._plume_boltz_ctx = self._prepare_plume_boltzmann_ctx(params)
+
         if sticky_nr and getattr(self, '_poisson_direct_nr_remaining', 0) > 0:
             if _GPU_POISSON and getattr(self, 'laplacian_lu_gpu', None) is not None:
                 V_NR, iters_NR, diff_NR, status_NR = self._solve_poisson_newton_gpu(
@@ -146,3 +148,37 @@ class PoissonMixin(PoissonCPUMixin, PoissonGPUMixin):
         self.Ey = self.Ey.astype(_NP_FP)
         self.Ex = self.Ex.astype(_NP_FP)
         self._cached_E_max_sq = -1.0
+
+    def _prepare_plume_boltzmann_ctx(self, params):
+        """Build two-region Boltzmann plume context when boltzmann_plume is enabled."""
+        enabled = bool(params.get('boltzmann_plume', False))
+        if enabled != getattr(self, 'plume_dirichlet_right', False):
+            self.plume_dirichlet_right = enabled
+            self.build_sparse_matrix()
+        if not enabled:
+            return None
+
+        grid_ends = getattr(self, 'grid_x_ends', None)
+        x_exit = float(grid_ends[-1]) if grid_ends else 0.0
+        plume_mask = (self.X > x_exit) & (~self.isBound)
+        V_plume_ref = float(params.get('V_plume_ref', getattr(self, 'plume_ref_V', 0.0)))
+        Te_plume = max(float(params.get('Te', 5.0)), 0.1)
+
+        rho_plume = self.rho[plume_mask]
+        pos = rho_plume[rho_plume > 0.0]
+        n_e_plume_ref = float(np.percentile(pos, 95)) / self.q if pos.size > 0 else 0.0
+
+        is_right = getattr(self, 'is_right_mask', None)
+        if is_right is None:
+            idx = np.arange(self.nx * self.ny)
+            is_right = ((idx % self.nx) == self.nx - 1) & (~self.isBound.flatten())
+
+        return {
+            'enabled': True,
+            'plume_mask': plume_mask,
+            'up_mask': ~plume_mask,
+            'is_right_mask': is_right,
+            'V_plume_ref': V_plume_ref,
+            'Te_plume': Te_plume,
+            'n_e_plume_ref': n_e_plume_ref,
+        }

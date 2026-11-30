@@ -32,7 +32,16 @@ class PoissonGPUMixin:
         omega_scale = 1.0
         min_omega_scale = 0.15
 
+        plume_ctx = getattr(self, '_plume_boltz_ctx', None)
+        use_plume = bool(plume_ctx and plume_ctx.get('enabled'))
         te_val = float(Te_up)
+        if use_plume:
+            te_val = min(te_val, float(plume_ctx['Te_plume']))
+            p_mask_gpu = cp.asarray(plume_ctx['plume_mask'])
+            right_mask_gpu = cp.asarray(plume_ctx['is_right_mask'])
+            V_ref_p = float(plume_ctx['V_plume_ref'])
+            Te_p = float(plume_ctx['Te_plume'])
+            n_ref_p = float(plume_ctx['n_e_plume_ref'])
         up_limit = min(1.5 * te_val, 15.0)
         down_limit = min(3.0 * te_val, 20.0)
 
@@ -40,11 +49,19 @@ class PoissonGPUMixin:
             if getattr(self, '_stop_requested', False):
                 return iters_done, last_diff, last_rms, 'interrupted'
             iters_done = it
-            boltzmann_factor_gpu = cp.exp((cp.minimum(V_gpu, V_plasma) - V_plasma) / Te_up)
-            rho_e_gpu    = -q * n0 * boltzmann_factor_gpu
+            bf_up_gpu = cp.exp((cp.minimum(V_gpu, V_plasma) - V_plasma) / Te_up)
+            if use_plume:
+                bf_plume_gpu = cp.exp((cp.minimum(V_gpu, V_ref_p) - V_ref_p) / Te_p)
+                boltzmann_factor_gpu = cp.where(p_mask_gpu, bf_plume_gpu, bf_up_gpu)
+                rho_e_gpu = cp.where(p_mask_gpu, -q * n_ref_p * bf_plume_gpu, -q * n0 * bf_up_gpu)
+            else:
+                boltzmann_factor_gpu = bf_up_gpu
+                rho_e_gpu = -q * n0 * boltzmann_factor_gpu
             rho_flat_gpu = (rho_gpu + rho_e_gpu).ravel()
             b_gpu[:] = 0.0
             b_gpu[bound_mask_gpu]   = V_fixed_flat_gpu[bound_mask_gpu]
+            if use_plume:
+                b_gpu[right_mask_gpu] = V_ref_p
             b_gpu[rhs_rho_mask_gpu] = -coeff * rho_flat_gpu[rhs_rho_mask_gpu]
             V_new_flat = self.laplacian_lu_gpu.solve(b_gpu)
             V_new_gpu  = V_new_flat.reshape((self.ny, self.nx))
@@ -202,16 +219,31 @@ class PoissonGPUMixin:
         rho_gpu = cp.asarray(self.rho, dtype=cp.float64)
         last_diff = 0.0
 
+        plume_ctx = getattr(self, '_plume_boltz_ctx', None)
+        use_plume = bool(plume_ctx and plume_ctx.get('enabled'))
+        if use_plume:
+            p_mask_gpu = cp.asarray(plume_ctx['plume_mask'])
+            right_mask_gpu = cp.asarray(plume_ctx['is_right_mask'])
+            V_ref_p = float(plume_ctx['V_plume_ref'])
+            Te_p = float(plume_ctx['Te_plume'])
+            n_ref_p = float(plume_ctx['n_e_plume_ref'])
+
         for it in range(max_iters):
             if getattr(self, '_stop_requested', False):
                 return V_current, it + 1, last_diff, 'interrupted'
-            boltzmann_factor = cp.exp((cp.minimum(V_current, V_plasma) - V_plasma) / Te_up)
-            rho_e = -self.q * n0 * boltzmann_factor
+            bf_up = cp.exp((cp.minimum(V_current, V_plasma) - V_plasma) / Te_up)
+            if use_plume:
+                bf_plume = cp.exp((cp.minimum(V_current, V_ref_p) - V_ref_p) / Te_p)
+                rho_e = cp.where(p_mask_gpu, -self.q * n_ref_p * bf_plume, -self.q * n0 * bf_up)
+            else:
+                rho_e = -self.q * n0 * bf_up
             rho_total = rho_gpu + rho_e
             rho_flat = rho_total.flatten()
 
             b = cp.zeros(self.nx * self.ny, dtype=cp.float64)
             b[bound_mask_gpu] = V_fixed_flat[bound_mask_gpu]
+            if use_plume:
+                b[right_mask_gpu] = V_ref_p
             b[rhs_rho_mask_gpu] = -coeff * rho_flat[rhs_rho_mask_gpu]
 
             # F(V) = A * V - b
@@ -219,8 +251,14 @@ class PoissonGPUMixin:
 
             # Jacobian J = A - d(b)/dV
             drho_e_dV = cp.zeros_like(rho_e)
-            mask_less = V_current < V_plasma
-            drho_e_dV[mask_less] = -(self.q * n0 / Te_up) * boltzmann_factor[mask_less]
+            if use_plume:
+                mask_up = (~p_mask_gpu) & (V_current < V_plasma)
+                mask_pl = p_mask_gpu & (V_current < V_ref_p)
+                drho_e_dV[mask_up] = -(self.q * n0 / Te_up) * bf_up[mask_up]
+                drho_e_dV[mask_pl] = -(self.q * n_ref_p / Te_p) * bf_plume[mask_pl]
+            else:
+                mask_less = V_current < V_plasma
+                drho_e_dV[mask_less] = -(self.q * n0 / Te_up) * bf_up[mask_less]
 
             db_dV = cp.zeros(self.nx * self.ny, dtype=cp.float64)
             db_dV[rhs_rho_mask_gpu] = -coeff * drho_e_dV.flatten()[rhs_rho_mask_gpu]

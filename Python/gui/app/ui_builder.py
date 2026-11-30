@@ -611,6 +611,16 @@ class UIBuilderMixin:
 
         control_layout.addSpacing(15)
         control_layout.addWidget(QLabel("5. NEUTRALIZER"))
+        self.chk_boltzmann_plume = QCheckBox("Boltzmann Plume")
+        self.chk_boltzmann_plume.setToolTip(
+            "Two-region Boltzmann electron fluid neutralization downstream of the last grid.\n"
+            "Anchors V(Lx) = 0 V and uses 'e- Temp (eV)' for plume electrons.\n"
+            "Disables kinetic neutralizer particle injection while active."
+        )
+        self.chk_boltzmann_plume.setChecked(False)
+        self.chk_boltzmann_plume.stateChanged.connect(self._on_boltzmann_plume_toggled)
+        control_layout.addWidget(self.chk_boltzmann_plume)
+
         self.chk_neut_match_ion = QCheckBox("el. rate = ion rate")
         self.chk_neut_match_ion.setToolTip(
             "When checked, the neutralizer automatically emits electron macroparticles\n"

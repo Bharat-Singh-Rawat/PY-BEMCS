@@ -59,6 +59,7 @@ class DomainMixin:
 
         self.is_interior_mask  = is_interior | is_axis_bot
         self.is_bound_mask     = is_bound
+        self.is_right_mask     = is_right
         # All non-Dirichlet, non-Neumann-right cells get rho as RHS source
         self.is_rhs_rho_mask   = is_interior | is_axis_bot | is_per_bot | is_per_top
 
@@ -68,10 +69,13 @@ class DomainMixin:
         idx_b = idx[is_bound]
         row.append(idx_b); col.append(idx_b); data.append(np.ones_like(idx_b))
 
-        # —- Neumann right: V[iy, nx-1] = V[iy, nx-2] —-
+        # —- Right boundary: Dirichlet (V = V_plume_ref) for Boltzmann plume, else Neumann (dV/dx = 0) —-
         idx_r = idx[is_right]
-        row.append(idx_r); col.append(idx_r);   data.append( np.ones_like(idx_r))
-        row.append(idx_r); col.append(idx_r - 1); data.append(-np.ones_like(idx_r))
+        if getattr(self, 'plume_dirichlet_right', False):
+            row.append(idx_r); col.append(idx_r); data.append(np.ones_like(idx_r))
+        else:
+            row.append(idx_r); col.append(idx_r);   data.append( np.ones_like(idx_r))
+            row.append(idx_r); col.append(idx_r - 1); data.append(-np.ones_like(idx_r))
 
         if not periodic_y:
             # —- Neumann top: V[ny-1, ix] = V[ny-2, ix] —-
@@ -787,6 +791,10 @@ class DomainMixin:
                           if grids else 1000.0 + params.get("V_plasma_offset", 20.0))
         self.V_fixed[:, 0] = v_plasma_bound
         self.isBound[:, 0] = True
+
+        self.plume_dirichlet_right = bool(params.get('boltzmann_plume', False))
+        self.plume_ref_V = float(params.get('V_plume_ref', 0.0))
+        self.plume_x_start = float(self.grid_x_ends[-1]) if getattr(self, 'grid_x_ends', None) else 0.0
 
         if not preserve_state:
             self.Tmap[self.isBound] = 300.0
