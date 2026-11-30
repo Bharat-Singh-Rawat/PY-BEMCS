@@ -125,6 +125,14 @@ When generating the simulation domain (`build_domain`), the physics engine autom
   <img src="Cpp3D/docs/media/sputter_erosion_3d.gif" alt="3D beam extraction with sputter erosion" width="720">
 </p>
 
+<p align="center">
+  <i>Accelerated grid erosion in the PYBEMCS-3D 2.0.1 desktop app (default two-grid case, Accel. Factor 10<sup>14</sup>: each step ≈ 1.16 days of grid time, 1500 steps ≈ 4.8 years; erosion only). Left: half-section, electrodes coloured by the sputtered fraction of each cell (log scale); cells that lose all their atoms are removed and the field is re-solved on the new shape. Right: erosion depth on the accel grid's downstream face, as the aperture wears wider and the face roughens. At this acceleration the result is qualitative; see the NSTAR benchmark below for calibrated rates.</i>
+</p>
+
+<p align="center">
+  <img src="Cpp3D/docs/media/accelerated_grid_erosion.gif" alt="Accelerated accel-grid erosion: 3D damage view and erosion-depth map" width="860">
+</p>
+
 <table align="center">
   <tr>
     <td align="center" width="50%">
