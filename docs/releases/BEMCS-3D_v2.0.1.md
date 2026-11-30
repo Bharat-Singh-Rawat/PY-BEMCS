@@ -1,4 +1,4 @@
-**PYBEMCS-3D 2.0.1** fixes the particle neutralizer so its electrons mix with the beam. The default physics (neutralizer off) is unchanged from 2.0.0, so the NSTAR benchmark results still apply.
+**PYBEMCS-3D 2.0.1** fixes the particle neutralizer so its electrons mix with the beam, and makes the sputtering and thermal maps update during a run. The default physics (neutralizer off) is unchanged from 2.0.0, so the NSTAR benchmark results still apply.
 
 ## Download
 
@@ -25,6 +25,12 @@ Changes:
 - By default (**Z position** = Auto) electrons are emitted along the beam, at the positions of the beam ions downstream of the grids. The simulated electrons are m_Xe/100, about 2400 times heavier than real ones and slower than the beam ions; emitted on a single plane they piled up there and spread evenly over the cell instead of following the beam, which real electrons do within a few nanoseconds. An explicit Z emits on that plane, into the beam (Radius = Auto) or uniformly over the given radius. Values outside the domain are clamped, and the log reports the placement.
 - Neutralizer electron temperature now defaults to 2 eV (neutralizer plumes are 1-3 eV; same as the plume-fluid default).
 - 3D view: ions and electrons are sampled at the same rate, so the drawn green/blue ratio matches the real one, and electrons are drawn as smaller dots in their own layer so they show inside the beam instead of covering it.
+
+### Sputtering and thermal maps update during a run
+In 2.0.0 the sputtering and temperature docks looked frozen. Damage was coloured on a fixed 0–1 scale, but at Accel. Factor 1 a session reaches only about 1e-13 of a cell. The temperature slice was hidden behind the electrodes, and both docks looked at the outer side face instead of the aperture where the ions hit.
+- The electrode surface is now coloured directly: damage on a log scale (4 decades below the current peak), temperature as the rise above ambient, each with a colour bar in physical units.
+- A status line shows the step, the peak value and the grid time per step, with a half-section camera looking through the aperture.
+- To see real wear and heating in a short session, raise **Accel. Factor** (1e9–1e12); the tooltip and log explain this. The physics models are unchanged.
 
 ### About dialog version
 The About dialog showed version 1.0.0 in 2.0.0. The version now comes from the build (the release tag in CI).
