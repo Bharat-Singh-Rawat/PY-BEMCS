@@ -321,11 +321,11 @@ The source code is licensed under the **GNU General Public License v3.0** (see [
 
 ```bibtex
 @software{PY-BEMCS,
-  author       = {Bharat Singh Rawat and Nick Magrin},
-  title        = {Python Beam Extraction and Monte Carlo Simulator (PY-BEMCS)},
-  year         = {2026},
-  publisher    = {GitHub},
-  journal      = {GitHub repository},
-  howpublished = {\url{https://github.com/Bharat-Singh-Rawat/PY-BEMCS}},
+  author    = {Rawat, Bharat Singh and Magrin, Nicola},
+  title     = {{PY-BEMCS}: Python Beam Extraction and Monte Carlo Simulator},
+  year      = {2026},
+  publisher = {Zenodo},
+  doi       = {10.5281/zenodo.19375421},
+  url       = {https://doi.org/10.5281/zenodo.19375421}
 }
 ```

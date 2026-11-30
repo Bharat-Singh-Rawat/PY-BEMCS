@@ -26,12 +26,12 @@ const char* kLicenseUrl = "https://www.gnu.org/licenses/gpl-3.0.html";
 
 const char* kBibtex =
     "@software{PY-BEMCS,\n"
-    "  author       = {Bharat Singh Rawat and Nick Magrin},\n"
-    "  title        = {Python Beam Extraction and Monte Carlo Simulator (PY-BEMCS)},\n"
-    "  year         = {2026},\n"
-    "  publisher    = {GitHub},\n"
-    "  journal      = {GitHub repository},\n"
-    "  howpublished = {\\url{https://github.com/Bharat-Singh-Rawat/PY-BEMCS}},\n"
+    "  author    = {Rawat, Bharat Singh and Magrin, Nicola},\n"
+    "  title     = {{PY-BEMCS}: Python Beam Extraction and Monte Carlo Simulator},\n"
+    "  year      = {2026},\n"
+    "  publisher = {Zenodo},\n"
+    "  doi       = {10.5281/zenodo.19375421},\n"
+    "  url       = {https://doi.org/10.5281/zenodo.19375421}\n"
     "}\n";
 
 QLabel* richLabel(const QString& html) {
@@ -130,7 +130,7 @@ AboutDialog::AboutDialog(QWidget* parent) : QDialog(parent) {
     // ── License ────────────────────────────────────────────────────────
     tabs->addTab(richLabel(QString(
         "<p>PY-BEMCS is free software, licensed under the <b>GNU General Public License "
-        "v3.0</b> (GPL-3.0). Copyright © 2026 Bharat Singh Rawat and Nick Magrin.</p>"
+        "v3.0</b> (GPL-3.0). Copyright © 2026 Bharat Singh Rawat and Nicola Magrin.</p>"
         "<p>You may use, study, modify and redistribute it, including commercially. If you "
         "distribute modified versions, they must be released under the GPL-3.0 with their "
         "source code. If you use it in research, please cite it (see the Cite tab).</p>"

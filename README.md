@@ -2,6 +2,12 @@
   <img src="PY-BEMCS-ICON.png" alt="PY-BEMCS Ion Extraction Simulation" width="700">
 </p>
 
+<p align="center">
+  <a href="https://doi.org/10.5281/zenodo.19375421"><img src="https://zenodo.org/badge/DOI/10.5281/zenodo.19375421.svg" alt="DOI"></a>
+  <a href="https://www.gnu.org/licenses/gpl-3.0"><img src="https://img.shields.io/badge/License-GPLv3-blue.svg" alt="License: GPL v3"></a>
+  <a href="https://github.com/Bharat-Singh-Rawat/PY-BEMCS/releases/latest"><img src="https://img.shields.io/github/v/release/Bharat-Singh-Rawat/PY-BEMCS" alt="Latest release"></a>
+</p>
+
 <h1 align="center">
   Python Beam Extraction & Monte Carlo Simulator (PY-BEMCS)
 </h1>
@@ -377,10 +383,11 @@ The source code is licensed under the **GNU General Public License v3.0** ([`LIC
 
 Documentation, figures and animations are licensed under **CC BY 4.0** ([`LICENSE-DOCS.md`](LICENSE-DOCS.md)).
 
-Copyright © 2026 Bharat Singh Rawat and Nick Magrin. Releases up to BEMCS-3D v2.0.1 / PY-BEMCS v2.1.1 were published under CC BY-NC 4.0.
+Copyright © 2026 Bharat Singh Rawat and Nicola Magrin. Releases up to BEMCS-3D v2.0.1 / PY-BEMCS v2.1.1 were published under CC BY-NC 4.0.
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 [![Docs: CC BY 4.0](https://img.shields.io/badge/Docs-CC%20BY%204.0-lightgrey.svg)](https://creativecommons.org/licenses/by/4.0/)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.19375421.svg)](https://doi.org/10.5281/zenodo.19375421)
 
 ### Citation
 
@@ -388,12 +395,12 @@ If you use this software in your research, please cite:
 
 ```bibtex
 @software{PY-BEMCS,
-  author       = {Bharat Singh Rawat and Nick Magrin},
-  title        = {Python Beam Extraction and Monte Carlo Simulator (PY-BEMCS)},
-  year         = {2026},
-  publisher    = {GitHub},
-  journal      = {GitHub repository},
-  howpublished = {\url{https://github.com/Bharat-Singh-Rawat/PY-BEMCS}},
+  author    = {Rawat, Bharat Singh and Magrin, Nicola},
+  title     = {{PY-BEMCS}: Python Beam Extraction and Monte Carlo Simulator},
+  year      = {2026},
+  publisher = {Zenodo},
+  doi       = {10.5281/zenodo.19375421},
+  url       = {https://doi.org/10.5281/zenodo.19375421}
 }
 ```
 

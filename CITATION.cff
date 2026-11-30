@@ -6,10 +6,15 @@ authors:
   - family-names: Rawat
     given-names: Bharat Singh
   - family-names: Magrin
-    given-names: Nick
+    given-names: Nicola
 version: 2.0.2
 date-released: "2026-11-30"
 license: GPL-3.0-only
+doi: 10.5281/zenodo.19375421
+identifiers:
+  - type: doi
+    value: 10.5281/zenodo.19375421
+    description: "Concept DOI: all versions, resolves to the latest"
 repository-code: "https://github.com/Bharat-Singh-Rawat/PY-BEMCS"
 url: "https://github.com/Bharat-Singh-Rawat/PY-BEMCS"
 abstract: >-

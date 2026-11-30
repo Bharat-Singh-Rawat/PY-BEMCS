@@ -16,7 +16,7 @@ Qt 6, VTK 9 and OpenCASCADE are bundled; nothing else to install. To build from 
 
 ## Citation
 - `CITATION.cff`: GitHub shows a **Cite this repository** button on the repository page.
-- Releases are archived on **Zenodo** with a DOI; please cite the DOI.
+- Every release is archived on **Zenodo**. Cite the concept DOI [10.5281/zenodo.19375421](https://doi.org/10.5281/zenodo.19375421), which always resolves to the latest version.
 - The About dialog's License tab shows the new licence.
 
-Rawat, B. S. and Magrin, N., *PY-BEMCS: Python Beam Extraction and Monte Carlo Simulator*, GitHub (2026), https://github.com/Bharat-Singh-Rawat/PY-BEMCS
+Rawat, B. S. and Magrin, N., *PY-BEMCS: Python Beam Extraction and Monte Carlo Simulator*, Zenodo (2026), https://doi.org/10.5281/zenodo.19375421
