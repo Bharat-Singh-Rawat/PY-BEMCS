@@ -1438,18 +1438,32 @@ class SweepMixin:
 
     def _on_sweep_monitor_tick(self):
         """Periodic tick to update dropdown labels and render active scenario view."""
-        self._update_sweep_scenario_combo_items()
-        if getattr(self, '_sweep_stopped', False):
+        if getattr(self, '_sweep_tick_busy', False):
             return
-        if hasattr(self, 'combo_sweep_scenario') and self.combo_sweep_scenario is not None:
-            active_idx = self.combo_sweep_scenario.currentIndex()
-            if active_idx >= 0:
-                scen_num = active_idx + 1
-                self._update_toggle_btn_for_scenario(scen_num)
-                pw = getattr(self, 'parallel_sweep_worker', None)
-                if pw is not None and pw.is_scenario_paused(scen_num):
-                    return
-                self._render_sweep_scenario_snapshot(scen_num)
+        self._sweep_tick_busy = True
+        try:
+            is_min = getattr(self, 'isMinimized', lambda: False)()
+            if is_min:
+                now = time.perf_counter()
+                if now - getattr(self, '_last_min_combo_update', 0.0) >= 1.5:
+                    self._last_min_combo_update = now
+                    self._update_sweep_scenario_combo_items()
+                return
+
+            self._update_sweep_scenario_combo_items()
+            if getattr(self, '_sweep_stopped', False):
+                return
+            if hasattr(self, 'combo_sweep_scenario') and self.combo_sweep_scenario is not None:
+                active_idx = self.combo_sweep_scenario.currentIndex()
+                if active_idx >= 0:
+                    scen_num = active_idx + 1
+                    self._update_toggle_btn_for_scenario(scen_num)
+                    pw = getattr(self, 'parallel_sweep_worker', None)
+                    if pw is not None and pw.is_scenario_paused(scen_num):
+                        return
+                    self._render_sweep_scenario_snapshot(scen_num)
+        finally:
+            self._sweep_tick_busy = False
 
     def _on_scenario_action_needed(self, scenario_idx: int, adv_info: dict):
         """Worker reached a held scenario; prompt user for decision."""

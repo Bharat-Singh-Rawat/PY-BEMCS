@@ -319,6 +319,26 @@ class DigitalTwinApp(
         self._shutdown_background_tasks()
         event.accept()
 
+    def changeEvent(self, event):
+        """Throttle background rendering while minimized and refresh cleanly when restored."""
+        from PyQt5.QtCore import QEvent
+        if event.type() == QEvent.WindowStateChange:
+            minimized = self.isMinimized()
+            worker = getattr(self, '_sim_worker', None)
+            if worker is not None and hasattr(worker, 'set_gui_minimized'):
+                worker.set_gui_minimized(minimized)
+            if not minimized:
+                self._bg_live = None
+                QTimer.singleShot(30, self._on_window_restored)
+        super().changeEvent(event)
+
+    def _on_window_restored(self):
+        """Trigger a single canvas/sweep refresh after restoring from taskbar."""
+        if getattr(self, 'is_sweep_active', False) and hasattr(self, '_on_sweep_monitor_tick'):
+            self._on_sweep_monitor_tick()
+        elif hasattr(self, 'canvas') and self.canvas is not None:
+            self.canvas.draw_idle()
+
     def nativeEvent(self, eventType, message):
         """Handle Windows power broadcast events (suspend/resume) to ensure
         the simulation active duration clock freezes cleanly across sleep."""

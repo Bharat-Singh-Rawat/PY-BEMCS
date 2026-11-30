@@ -21,6 +21,22 @@ from physics.hardware import (
     estimate_payload_ram_gb,
 )
 
+def _sweep_worker_init():
+    """Initialize each sweep worker process with single-thread BLAS and below-normal OS priority."""
+    for env_key in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS", "VECLIB_MAXIMUM_THREADS"):
+        os.environ[env_key] = "1"
+    try:
+        if os.name == "nt":
+            import ctypes
+            BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
+            handle = ctypes.windll.kernel32.GetCurrentProcess()
+            ctypes.windll.kernel32.SetPriorityClass(handle, BELOW_NORMAL_PRIORITY_CLASS)
+        else:
+            os.nice(10)
+    except Exception:
+        pass
+
+
 # Global registry of active worker instances for emergency atexit cleanup
 _active_workers = set()
 
@@ -572,7 +588,7 @@ class ParallelSweepWorker(QThread):
         usable_ram = hw.usable_ram_gb
         max_workers = min(self.n_cores, hw.max_cores_to_use)
 
-        executor = ProcessPoolExecutor(max_workers=max_workers)
+        executor = ProcessPoolExecutor(max_workers=max_workers, initializer=_sweep_worker_init)
         self._executor = executor
 
         # Dynamic RAM-Aware Scenario Scheduler with Held Scenario Support

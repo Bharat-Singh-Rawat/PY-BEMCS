@@ -71,6 +71,11 @@ class SimulationWorker(QThread):
         self._min_snap_interval = 0.033  # 30 FPS target for decoupled GUI rendering
         self._last_emitted_iter = -1     # tracks the latest iteration sent to GUI
         self._risk_handled = False
+        self._gui_minimized = False
+
+    def set_gui_minimized(self, minimized: bool):
+        """Record whether the main GUI window is minimized to throttle snapshots."""
+        self._gui_minimized = bool(minimized)
 
     # ---- control interface (called from GUI thread) ----
     def start_sim(self, params, run_id=0):
@@ -84,7 +89,8 @@ class SimulationWorker(QThread):
         if self.isRunning() and not self.running:
             self.wait(1000)
         if not self.isRunning():
-            self.start()            # QThread.start()
+            from PyQt5.QtCore import QThread
+            self.start(QThread.LowPriority)
 
     def update_params(self, params):
         """Hot-swap parameters while the worker is running."""
@@ -388,6 +394,7 @@ class SimulationWorker(QThread):
                 run_id = self._run_id
 
             # ----- Heavy computation (runs off the GUI thread) -----
+            step_t0 = time.perf_counter()
             try:
                 step_out = self.sim.step(params)
             except Exception as exc:
@@ -395,6 +402,7 @@ class SimulationWorker(QThread):
                 with self._lock:
                     self._running = False
                 break
+            step_ms = (time.perf_counter() - step_t0) * 1000.0
 
             with self._lock:
                 if not self._running:
@@ -428,15 +436,18 @@ class SimulationWorker(QThread):
 
             # Dynamically adapt snapshot rate to match GUI rendering speed
             last_gui_ms = float(params.get('_last_gui_ms', 20.0))
-            eff_snap_interval = max(self._min_snap_interval, (last_gui_ms * 1.1) / 1000.0)
+            if self._gui_minimized:
+                eff_snap_interval = 1.0
+            else:
+                eff_snap_interval = max(self._min_snap_interval, (last_gui_ms * 1.5) / 1000.0)
             should_emit_snap = (now - self._last_snap_time >= eff_snap_interval) or (not is_running) or remeshed
 
             if should_emit_snap:
                 self._last_snap_time = now
                 self._emit_snapshot(params, run_id, remeshed, min_pot, current_div, T_grids, trans_last_frame)
 
-            # Cooperative yield to prevent starving GUI and background threads
-            self.msleep(1)
+            # Cooperative yield to prevent starving GUI and background threads (especially on heavy steps)
+            self.msleep(5 if step_ms > 50.0 else 2)
 
         # Guarantee that the very latest simulated iteration is delivered to GUI on pause
         if not getattr(self.sim, '_stop_requested', False):

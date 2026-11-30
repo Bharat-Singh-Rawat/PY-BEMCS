@@ -567,35 +567,37 @@ class RenderingMixin:
             self._last_full_redraw_t = 0.0
             self._bg_live = None
 
-        full_redraw_due = (
-            (now - self._last_full_redraw_t >= 0.33)
-            or (not self.sim_isRunning)
-            or remeshed
-            or (self._bg_live is None)
-        )
+        is_minimized = getattr(self, 'isMinimized', lambda: False)()
+        if not is_minimized:
+            full_redraw_due = (
+                (now - self._last_full_redraw_t >= 0.33)
+                or (not self.sim_isRunning)
+                or remeshed
+                or (self._bg_live is None)
+            )
 
-        if full_redraw_due:
-            self.canvas.draw()
-            if getattr(self, '_bg_live', None) is None:
+            if full_redraw_due:
+                self.canvas.draw()
+                if getattr(self, '_bg_live', None) is None:
+                    try:
+                        self._bg_live = self.canvas.copy_from_bbox(self.ax_live.bbox)
+                    except Exception:
+                        self._bg_live = None
+                self._last_full_redraw_t = now
+
+            # High-performance blit of moving particle scatter on top of cached domain background
+            if self._bg_live is not None and self.scat_prim is not None:
                 try:
-                    self._bg_live = self.canvas.copy_from_bbox(self.ax_live.bbox)
+                    self.canvas.restore_region(self._bg_live)
+                    self.ax_live.draw_artist(self.scat_prim)
+                    self.ax_live.draw_artist(self.scat_cex)
+                    self.ax_live.draw_artist(self.scat_elec)
+                    self.canvas.blit(self.ax_live.bbox)
                 except Exception:
                     self._bg_live = None
-            self._last_full_redraw_t = now
-
-        # High-performance blit of moving particle scatter on top of cached domain background
-        if self._bg_live is not None and self.scat_prim is not None:
-            try:
-                self.canvas.restore_region(self._bg_live)
-                self.ax_live.draw_artist(self.scat_prim)
-                self.ax_live.draw_artist(self.scat_cex)
-                self.ax_live.draw_artist(self.scat_elec)
-                self.canvas.blit(self.ax_live.bbox)
-            except Exception:
-                self._bg_live = None
+                    self.canvas.draw_idle()
+            else:
                 self.canvas.draw_idle()
-        else:
-            self.canvas.draw_idle()
 
         gif_ptcls = self._extract_gif_particles_from_snap(snap)
         self._last_gif_ptcls = gif_ptcls
