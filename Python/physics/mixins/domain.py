@@ -834,16 +834,8 @@ class DomainMixin:
             self.last_efield_jump_compliant = True
 
         self.grids = grids
-        if hasattr(self, 'grid_x_starts') and len(self.grid_x_starts) > 1:
-            x_accel_center = 0.5 * (self.grid_x_starts[1] + self.grid_x_ends[1])
-            x_idx = self._x_to_ix(x_accel_center)
-        else:
-            x_idx = self._x_to_ix(self.Lx * 0.5)
-
-        hole_centers = getattr(self, 'hole_centers', [0.0])
-        y_c_first = hole_centers[0] if hole_centers else 0.0
-        y_idx = int(np.clip(round(y_c_first / self.dy), 0, self.ny - 1))
-        self.min_pot = float(self.V[y_idx, x_idx])
+        from ..step.probes import compute_centerline_saddle_potential
+        self.min_pot = compute_centerline_saddle_potential(self, grids)
         self.saddle_point_potential = self.min_pot
 
     def reshape_downstream_plume(self, new_Lx=None, params=None):

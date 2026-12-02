@@ -129,3 +129,14 @@ If testing strictly within the existing kinetic injection framework without chan
 | **Right boundary ($x = L_x$)** | Neumann $\partial V/\partial x = 0$; absorbs all $e^-$ | Grounded reference + traps low-energy $e^-$ in ambipolar well |
 | **Plume $n_e / n_i$** | $\sim v_i / v_{e,\text{th}} \ll 1$ (under-neutralized) | $\approx 1$ (quasi-neutral, $V_{\text{plume}} \sim +5\text{–}20\text{ V}$) |
 | **High-$n_0$ divergence** | Virtual anode + over-perveant meniscus; `current_div` at `x_exit_last` unaffected | Over-perveant meniscus dominates `x_exit_last`; neutralized plume prevents virtual-anode flare |
+
+---
+
+## 4. Implemented Refinements (Two-Region Boltzmann Plume & Saddle-Point Probe)
+
+1. **Centerline Saddle-Point Evaluation ([`physics/step/probes.py`](../physics/step/probes.py), [`physics/mixins/domain.py`](../physics/mixins/domain.py)):**
+   - Replaced the fixed Grid-2 axial midpoint probe with `compute_centerline_saddle_location_and_potential(sim, grids)` / `compute_centerline_saddle_potential(sim, grids)`, which evaluates the true axial minimum $\min_x V(x, y_c)$ and its axial coordinate $x_{\text{saddle}}$ along the first aperture centerline (`hole_centers[0]`) starting from `grid_x_ends[0]` (when `len(grids) >= 2`).
+2. **Saddle-Anchored Boltzmann Plume Region ([`PoissonMixin._prepare_plume_boltzmann_ctx`](../physics/mixins/poisson.py)):**
+   - Updated `plume_mask` from `(self.X > x_exit) & (~self.isBound)` to `(self.X >= x_saddle) & (~self.isBound)` (clamped to `x_saddle >= grid_x_starts[-1]` in multi-grid optics so plume electrons never leak upstream of the accel grid).
+   - Downstream plume electrons now naturally screen the downstream half of the accel aperture up to the electrostatic barrier (`x_saddle`) whenever $V_{\text{saddle}}$ approaches $0\text{ V}$, while remaining exponentially suppressed ($\exp((V - V_{\text{plume,ref}})/T_e) \approx 0$) when the barrier is strongly negative.
+   - Reference density `n_e_plume_ref` continues to be sampled strictly downstream of `x_exit` (`(self.X > x_exit) & (~self.isBound)`) so the compressed beam waist inside the aperture does not inflate the plume reference density.

@@ -562,7 +562,12 @@ class FieldDiagnosticWindow(QWidget):
 
         # Potential card
         v_plasma = float(np.max(V[:, 0])) if V.shape[1] > 0 else 0.0
-        v_min_center = float(np.min(V[0, :])) if V.shape[0] > 0 else 0.0
+        hole_centers = getattr(sim, "hole_centers", None)
+        if hole_centers and hasattr(sim, "dy") and sim.dy > 0 and V.shape[0] > 0:
+            y_c_idx = int(np.clip(round(hole_centers[0] / sim.dy), 0, V.shape[0] - 1))
+        else:
+            y_c_idx = 0
+        v_min_center = float(np.min(V[y_c_idx, :])) if V.shape[0] > 0 else 0.0
         max_sc = float(np.max(np.abs(V - Vdc)))
 
         self.lbl_v_plasma.setText(f"Upstream V_plasma: {v_plasma:.1f} V")

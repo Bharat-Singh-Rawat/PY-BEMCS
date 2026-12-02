@@ -159,12 +159,20 @@ class PoissonMixin(PoissonCPUMixin, PoissonGPUMixin):
             return None
 
         grid_ends = getattr(self, 'grid_x_ends', None)
+        grid_starts = getattr(self, 'grid_x_starts', None)
         x_exit = float(grid_ends[-1]) if grid_ends else 0.0
-        plume_mask = (self.X > x_exit) & (~self.isBound)
+
+        from ..step.probes import compute_centerline_saddle_location_and_potential
+        _, x_saddle = compute_centerline_saddle_location_and_potential(self, getattr(self, 'grids', None))
+        if grid_starts and len(grid_starts) >= 2:
+            x_saddle = max(x_saddle, float(grid_starts[-1]))
+
+        plume_mask = (self.X >= x_saddle) & (~self.isBound)
+        downstream_mask = (self.X > x_exit) & (~self.isBound)
         V_plume_ref = float(params.get('V_plume_ref', getattr(self, 'plume_ref_V', 0.0)))
         Te_plume = max(float(params.get('Te', 5.0)), 0.1)
 
-        rho_plume = self.rho[plume_mask]
+        rho_plume = self.rho[downstream_mask]
         pos = rho_plume[rho_plume > 0.0]
         n_e_plume_ref = float(np.percentile(pos, 95)) / self.q if pos.size > 0 else 0.0
 

@@ -5,29 +5,52 @@ import numpy as np
 from .context import StepContext
 
 
-def step_midhole_probe(sim, ctx: StepContext):
-    """Evaluate centerline/saddle potential at the axial midpoint of the first downstream grid."""
-    grids = ctx.grids
+def compute_centerline_saddle_location_and_potential(sim, grids=None) -> tuple:
+    """Evaluate the centerline saddle-point potential and its axial coordinate (mm)."""
+    if grids is None:
+        grids = getattr(sim, 'grids', [])
     geometry = getattr(sim, 'geometry', 'half_hole')
     hole_centers = getattr(sim, 'hole_centers', None)
 
     if not hole_centers:
         if grids and geometry in ('one_hole', 'two_holes'):
-            hole_centers = [0.5 * getattr(sim, 'Ly', 3.0)] if geometry == 'one_hole' else [0.25 * getattr(sim, 'Ly', 3.0), 0.75 * getattr(sim, 'Ly', 3.0)]
+            hole_centers = (
+                [0.5 * getattr(sim, 'Ly', 3.0)]
+                if geometry == 'one_hole'
+                else [0.25 * getattr(sim, 'Ly', 3.0), 0.75 * getattr(sim, 'Ly', 3.0)]
+            )
         else:
             hole_centers = [0.0]
 
-    if len(grids) >= 2:
-        x_grid_mm = 0.5 * (sim.grid_x_starts[1] + sim.grid_x_ends[1])
-    elif len(grids) == 1:
-        x_grid_mm = 0.5 * (sim.grid_x_starts[0] + sim.grid_x_ends[0])
-    else:
-        x_grid_mm = sim.Lx * 0.5
-
-    x_idx = sim._x_to_ix(x_grid_mm)
     y_c_first = hole_centers[0]
     y_idx = int(np.clip(round(y_c_first / sim.dy), 0, sim.ny - 1))
-    min_pot = float(sim.V[y_idx, x_idx])
+
+    if grids and len(grids) >= 2 and hasattr(sim, 'grid_x_ends') and len(sim.grid_x_ends) >= 1:
+        x_start_idx = int(np.clip(sim._x_to_ix(sim.grid_x_ends[0]), 0, sim.nx - 1))
+    elif grids and len(grids) == 1 and hasattr(sim, 'grid_x_starts') and len(sim.grid_x_starts) >= 1:
+        x_start_idx = int(np.clip(sim._x_to_ix(sim.grid_x_starts[0]), 0, sim.nx - 1))
+    else:
+        x_start_idx = 0
+
+    line = sim.V[y_idx, x_start_idx:]
+    rel_idx = int(np.argmin(line))
+    min_pot = float(line[rel_idx])
+    x_idx = x_start_idx + rel_idx
+    if hasattr(sim, 'X') and sim.X is not None:
+        x_saddle_mm = float(sim.X[y_idx, x_idx])
+    else:
+        x_saddle_mm = float(x_idx * getattr(sim, 'dx', 0.0))
+    return min_pot, x_saddle_mm
+
+
+def compute_centerline_saddle_potential(sim, grids=None) -> float:
+    """Evaluate the centerline saddle-point potential as the axial minimum along the first aperture centerline."""
+    return compute_centerline_saddle_location_and_potential(sim, grids)[0]
+
+
+def step_midhole_probe(sim, ctx: StepContext):
+    """Evaluate centerline saddle-point potential along the first aperture centerline."""
+    min_pot = compute_centerline_saddle_potential(sim, ctx.grids)
     sim.min_pot = min_pot
     sim.saddle_point_potential = min_pot
     if hasattr(sim, 'potential_history'):
