@@ -757,6 +757,7 @@ class SweepMixin:
                 "background-color: #f0fdf4; color: #15803d; font-weight: bold; "
                 "border: 1px solid #86efac; border-radius: 4px; padding: 2px 8px; font-size: 11px;"
             )
+            btn.setEnabled(True)
             btn.setVisible(True)
             return
 
@@ -767,16 +768,18 @@ class SweepMixin:
                 "background-color: #fef3c7; color: #b45309; font-weight: bold; "
                 "border: 1px solid #fde68a; border-radius: 4px; padding: 2px 8px; font-size: 11px;"
             )
+            btn.setEnabled(True)
             btn.setVisible(True)
             return
 
-        # If sweep is paused / stopped:
+        # If sweep is paused / stopped / completed:
         btn.setText("Resume Sweep")
-        btn.setToolTip("Resume the parametric sweep simulation")
+        btn.setToolTip("Resume or continue the parametric sweep simulation")
         btn.setStyleSheet(
             "background-color: #f0fdf4; color: #15803d; font-weight: bold; "
             "border: 1px solid #86efac; border-radius: 4px; padding: 2px 8px; font-size: 11px;"
         )
+        btn.setEnabled(True)
         btn.setVisible(True)
 
     def build_sweep_domain(self, force=False):
@@ -829,6 +832,8 @@ class SweepMixin:
         self._sweep_stopped = False
         self._sweep_paused_current = False
         self._single_scenario_beam_active = False
+        self._sweep_completed = False
+        self._sweep_ignore_convergence = False
 
         self.build_domain(force=True, _from_sweep_all=True)
         self._sweep_base_params = copy.deepcopy(self.get_params()) if hasattr(self, 'get_params') else {}
@@ -921,6 +926,19 @@ class SweepMixin:
             if hasattr(self, '_sim_worker'):
                 self._sim_worker.pause()
             self._pause_simulation_timer()
+            if getattr(self, '_sweep_ignore_convergence', False) and hasattr(self, 'sim') and self.sim is not None:
+                try:
+                    cfg = self.sweep_config
+                    cur_idx = min(max(0, getattr(self, 'sweep_current_idx', 0)), len(cfg.get("values", [])) - 1)
+                    scen_iters = getattr(self.sim, 'iteration', 0) - getattr(self, 'sweep_scenario_start_iter', 0)
+                    self._record_sweep_scenario_result(
+                        scenario_idx=cur_idx + 1,
+                        parameter_value=cfg["values"][cur_idx],
+                        steady_reached=True,
+                        scenario_iters=scen_iters,
+                    )
+                except Exception:
+                    pass
             if hasattr(self, 'lbl_sweep_badge'):
                 self.lbl_sweep_badge.setText("⚡ Sweep mode paused")
                 self.lbl_sweep_badge.setStyleSheet(
@@ -1053,12 +1071,16 @@ class SweepMixin:
             }
             remaining_indices = [i for i in range(1, total_scenarios + 1) if i not in completed_indices]
             if not remaining_indices:
-                QMessageBox.information(
-                    self,
-                    "Sweep Completed",
-                    "All scenarios in this sweep have already completed successfully."
-                )
-                self.finish_sweep()
+                import os
+                n_cores = self.sweep_config.get("n_cores")
+                if not n_cores and hasattr(self, 'parallel_sweep_worker') and self.parallel_sweep_worker is not None:
+                    n_cores = getattr(self.parallel_sweep_worker, 'n_cores', None)
+                if not n_cores:
+                    n_cores = max(1, (os.cpu_count() or 16) // 2)
+                self._sweep_ignore_convergence = True
+                self._sweep_completed = False
+                self.sweep_results = []
+                self._start_parallel_sweep(self.sweep_config, n_cores, remaining_indices=None, ignore_convergence=True)
                 return
 
             import os
@@ -1110,6 +1132,10 @@ class SweepMixin:
                         f"Please click '1. BUILD DOMAIN' and then '2. START BEAM' to resume."
                     )
                 return
+
+        if getattr(self, '_sweep_completed', False):
+            self._sweep_ignore_convergence = True
+            self._sweep_completed = False
 
         self.sweep_mode_armed = False
         self.is_sweep_active = True
@@ -1182,6 +1208,8 @@ class SweepMixin:
         self.sim_isRunning = False
         self._sweep_paused_current = False
         self._sweep_stopped = False
+        self._sweep_completed = False
+        self._sweep_ignore_convergence = False
 
         self.sweep_config = config
         self.sweep_results = []
@@ -1311,7 +1339,7 @@ class SweepMixin:
             self.btn_toggle.setText("PAUSE BEAM")
         self._update_sweep_action_button_state()
 
-    def _start_parallel_sweep(self, config, n_cores, remaining_indices=None):
+    def _start_parallel_sweep(self, config, n_cores, remaining_indices=None, ignore_convergence=False):
         """Launch parallel multi-core sweep using ProcessPoolExecutor and top-bar scenario selector."""
         self.is_sweep_active = True
         self.sweep_mode_armed = False
@@ -1325,6 +1353,8 @@ class SweepMixin:
         self.sim_isRunning = False
         self._sweep_paused_current = False
         self._sweep_stopped = False
+        self._sweep_completed = False
+        self._sweep_ignore_convergence = bool(ignore_convergence)
         if not hasattr(self, '_sweep_status_dict'):
             self._sweep_status_dict = {}
 
@@ -1418,6 +1448,7 @@ class SweepMixin:
             held_scenarios=held_indices,
             track_particles=track_ptcls,
             custom_params_map=custom_params_map,
+            ignore_convergence=ignore_convergence,
         )
 
         self.parallel_sweep_worker.progress_updated.connect(self._on_parallel_progress_updated)
@@ -3201,6 +3232,10 @@ class SweepMixin:
                 self.lbl_status.setStyleSheet("")
 
     def _on_parallel_scenario_completed(self, result_row, completed, total):
+        self.sweep_results = [
+            r for r in getattr(self, 'sweep_results', [])
+            if not (isinstance(r, dict) and r.get("scenario_idx") == scenario_idx)
+        ]
         self.sweep_results.append(result_row)
         if not hasattr(self, '_sweep_status_dict'):
             self._sweep_status_dict = {}
@@ -3420,10 +3455,18 @@ class SweepMixin:
                 if (cfg.get("param_id") in ("n0_plasma", "n0") or abs(cur_val) >= 1e4 or (0 < abs(cur_val) <= 1e-3))
                 else f"{cur_val:.3g}"
             )
-            entry_info = f" ({iters_since_entry}/{min_iters} post-entry)" if (entry_iter is not None and iters_since_entry < min_iters) else ""
-            self.lbl_sweep_badge.setText(
-                f"⚡ Sweep [{cur_idx + 1}/{total_scenarios} | {cur_val_str} {cfg['param_unit']}{entry_info}]"
-            )
+            if getattr(self, '_sweep_ignore_convergence', False):
+                self.lbl_sweep_badge.setText(
+                    f"⚡ Sweep [{cur_idx + 1}/{total_scenarios} | {cur_val_str} {cfg['param_unit']} | Continuing]"
+                )
+            else:
+                entry_info = f" ({iters_since_entry}/{min_iters} post-entry)" if (entry_iter is not None and iters_since_entry < min_iters) else ""
+                self.lbl_sweep_badge.setText(
+                    f"⚡ Sweep [{cur_idx + 1}/{total_scenarios} | {cur_val_str} {cfg['param_unit']}{entry_info}]"
+                )
+
+        if getattr(self, '_sweep_ignore_convergence', False):
+            return
 
         # Check steady-state condition across core physical observables
         steady_reached = False
@@ -3580,6 +3623,10 @@ class SweepMixin:
             "T_grids_C": t_grids_final_C,
             **grid_temps_dict,
         }
+        self.sweep_results = [
+            r for r in getattr(self, 'sweep_results', [])
+            if not (isinstance(r, dict) and r.get("scenario_idx") == scenario_idx)
+        ]
         self.sweep_results.append(result_row)
         if not hasattr(self, '_sweep_status_dict'):
             self._sweep_status_dict = {}
@@ -3909,6 +3956,19 @@ class SweepMixin:
             self._sim_worker.pause()
             if hasattr(self, 'update_sim_status_badge'):
                 self.update_sim_status_badge("PAUSED")
+        if getattr(self, '_sweep_ignore_convergence', False) and hasattr(self, 'sim') and self.sim is not None and getattr(self, 'sweep_config', None):
+            try:
+                cfg = self.sweep_config
+                cur_idx = min(max(0, getattr(self, 'sweep_current_idx', 0)), len(cfg.get("values", [])) - 1)
+                scen_iters = getattr(self.sim, 'iteration', 0) - getattr(self, 'sweep_scenario_start_iter', 0)
+                self._record_sweep_scenario_result(
+                    scenario_idx=cur_idx + 1,
+                    parameter_value=cfg["values"][cur_idx],
+                    steady_reached=True,
+                    scenario_iters=scen_iters,
+                )
+            except Exception:
+                pass
 
         if hasattr(self, '_pause_simulation_timer'):
             self._pause_simulation_timer()
@@ -3940,6 +4000,8 @@ class SweepMixin:
         self.is_sweep_active = False
         self.sweep_mode_armed = False
         self._sweep_paused_current = False
+        self._sweep_completed = True
+        self._sweep_ignore_convergence = False
         self._set_grid_edit_buttons_enabled(True)
 
         if hasattr(self, '_sweep_total_timer') and self._sweep_total_timer is not None:
@@ -4169,6 +4231,8 @@ class SweepMixin:
         self._sweep_stopped = False
         self._sweep_paused_current = False
         self._single_scenario_beam_active = False
+        self._sweep_completed = False
+        self._sweep_ignore_convergence = False
         self._sweep_domain_built = False
         self.sim_isRunning = False
         self.sweep_config = None

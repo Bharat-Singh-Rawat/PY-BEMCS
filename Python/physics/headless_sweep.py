@@ -342,6 +342,7 @@ def run_single_sweep_scenario_worker(payload: dict) -> dict:
     thresh = float(steady_config.get("threshold", 1.0))
     max_iters = int(steady_config.get("max_iterations", 5000))
     min_iters = int(steady_config.get("min_iterations", 500))
+    ignore_convergence = bool(steady_config.get("ignore_convergence", False))
 
     scenario_iters = 0
     steady_reached = False
@@ -689,7 +690,7 @@ def run_single_sweep_scenario_worker(payload: dict) -> dict:
             if state_file:
                 write_scenario_state(state_file, run_state)
 
-        if scenario_iters >= max_iters:
+        if not ignore_convergence and scenario_iters >= max_iters:
             max_hit = True
             break
 
@@ -707,7 +708,7 @@ def run_single_sweep_scenario_worker(payload: dict) -> dict:
             iters_since_entry = 0
 
         # Minimum iterations must be evaluated from when particles entered the first grid
-        if iters_since_entry >= min_iters and scenario_iters >= window:
+        if not ignore_convergence and iters_since_entry >= min_iters and scenario_iters >= window:
             # Evaluate stationarity every 5 iterations
             if scenario_iters % 5 == 0:
                 histories_to_check = []

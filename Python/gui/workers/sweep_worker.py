@@ -66,13 +66,14 @@ class ParallelSweepWorker(QThread):
     sweep_error = pyqtSignal(str)                    # (error_message)
     scenario_action_needed = pyqtSignal(int, dict)   # (scenario_idx, advisory_info)
 
-    def __init__(self, sweep_config: dict, base_params: dict, n_cores: int = None, scatter_limit=2000, parent=None, remaining_indices: list = None, existing_results: list = None, held_scenarios: list = None, track_particles: bool = False, custom_params_map: dict = None):
+    def __init__(self, sweep_config: dict, base_params: dict, n_cores: int = None, scatter_limit=2000, parent=None, remaining_indices: list = None, existing_results: list = None, held_scenarios: list = None, track_particles: bool = False, custom_params_map: dict = None, ignore_convergence: bool = False):
         super().__init__(parent)
         self.sweep_config = sweep_config
         self.base_params = base_params
         self.custom_params_map = dict(custom_params_map) if isinstance(custom_params_map, dict) else {}
         self.scatter_limit = scatter_limit
         self.remaining_indices = set(remaining_indices) if remaining_indices is not None else None
+        self.ignore_convergence = bool(ignore_convergence)
         self.existing_results = list(existing_results) if existing_results is not None else []
         self.held_scenarios = set(held_scenarios) if held_scenarios is not None else set()
         self._all_payloads_ref = []
@@ -527,6 +528,7 @@ class ParallelSweepWorker(QThread):
             "threshold": self.sweep_config.get("threshold", 1.0),
             "max_iterations": self.sweep_config.get("max_iterations", 5000),
             "min_iterations": self.sweep_config.get("min_iterations", 500),
+            "ignore_convergence": bool(getattr(self, 'ignore_convergence', False)),
         }
 
         payloads = []
