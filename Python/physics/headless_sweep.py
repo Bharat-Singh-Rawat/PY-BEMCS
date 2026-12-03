@@ -131,6 +131,7 @@ def _save_sim_checkpoint(checkpoint_file, sim, scenario_iters, first_grid_entry_
             "_last_remesh_plume_factor": getattr(sim, '_last_remesh_plume_factor', None),
             "_poisson_nr_streak": int(getattr(sim, '_poisson_nr_streak', 0)),
             "_poisson_direct_nr_remaining": int(getattr(sim, '_poisson_direct_nr_remaining', 0)),
+            "plume_dirichlet_right": bool(getattr(sim, 'plume_dirichlet_right', False)),
         },
         "sim_histories": {
             k: list(getattr(sim, k, []))
@@ -206,6 +207,17 @@ def _restore_sim_checkpoint(checkpoint_file, sim):
         sim.V_dc = ckpt["V_dc"].copy()
     if ckpt.get("Vdc") is not None:
         sim.Vdc = ckpt["Vdc"].copy()
+    sim.plume_dirichlet_right = bool(ckpt.get("scalars", {}).get("plume_dirichlet_right", getattr(sim, 'plume_dirichlet_right', False)))
+
+    if mesh_changed:
+        sim.Bx = np.zeros((sim.ny, sim.nx), dtype=sim.Ex.dtype)
+        sim.By = np.zeros((sim.ny, sim.nx), dtype=sim.Ex.dtype)
+        sim.Bz = np.zeros((sim.ny, sim.nx), dtype=sim.Ex.dtype)
+        sim.current_prim_ppc_map = np.zeros((sim.ny, sim.nx), dtype=int)
+        if hasattr(sim, 'build_sparse_matrix'):
+            sim.build_sparse_matrix()
+    elif getattr(sim, 'laplacian_lu', None) is None and hasattr(sim, 'build_sparse_matrix'):
+        sim.build_sparse_matrix()
     sim.V = ckpt["V"].copy()
     sim.Ex = ckpt["Ex"].copy()
     sim.Ey = ckpt["Ey"].copy()
@@ -656,44 +668,50 @@ def run_single_sweep_scenario_worker(payload: dict) -> dict:
             gif_frame_history = list(hd.get("gif_frame_history", gif_frame_history))
             tracking_buffer = list(hd.get("tracking_buffer", tracking_buffer))
             last_tracked_iter = int(hd.get("last_tracked_iter", last_tracked_iter))
+            try:
+                prim_xy, e_prim, cex_xy, e_cex, elec_xy, _ = extract_display_particles(
+                    sim, eff_extract_limit, return_electron_energy=True
+                )
+            except Exception:
+                pass
 
     init_state = {
         "status": "running",
-        "iter": 0,
+        "iter": scenario_iters,
         "max_iters": max_iters,
         "parameter_value": parameter_value,
         "steady_state_reached": False,
-        "computation_time_s": 0.0,
-        "t_sim_us": 0.0,
-        "div": 0.0,
-        "div_mid": 0.0,
-        "exit_ion_current_A": 0.0,
-        "transparency": 0.0,
+        "computation_time_s": float(prev_comp_time_s),
+        "t_sim_us": float(scenario_iters * float(getattr(sim, 'dt', 5e-10)) * 1e6),
+        "div": last_valid_div,
+        "div_mid": last_valid_div_mid,
+        "exit_ion_current_A": float(getattr(sim, 'exit_ion_current_avg', 0.0)),
+        "transparency": float(sim.get_transparency()) if hasattr(sim, 'get_transparency') else 0.0,
         "prim_xy": prim_xy,
         "e_prim_eV": e_prim,
         "cex_xy": cex_xy,
         "e_cex_eV": e_cex,
         "elec_xy": elec_xy,
-        "iter_history": [],
-        "time_history": [],
-        "div_history": [],
-        "div_mid_history": [],
-        "ebs_history": [],
-        "transparency_history": [],
-        "ion_current_exit_history": [],
-        "ion_current_exit_avg_history": [],
-        "transmitted_ions_history": [],
-        "active_cells_history": [],
-        "low_ppc_cells_history": [],
-        "substep_history_iter": [],
-        "substep_history_ion": [],
-        "substep_history_e": [],
+        "iter_history": list(iter_hist),
+        "time_history": list(time_hist),
+        "div_history": list(div_hist),
+        "div_mid_history": list(div_mid_hist),
+        "ebs_history": list(ebs_hist),
+        "transparency_history": list(trans_hist),
+        "ion_current_exit_history": list(ion_current_hist),
+        "ion_current_exit_avg_history": list(ion_current_avg_hist),
+        "transmitted_ions_history": list(trans_ions_hist),
+        "active_cells_history": list(active_cells_hist),
+        "low_ppc_cells_history": list(low_ppc_cells_hist),
+        "substep_history_iter": list(getattr(sim, 'substep_history_iter', [])),
+        "substep_history_ion": list(getattr(sim, 'substep_history_ion', [])),
+        "substep_history_e": list(getattr(sim, 'substep_history_e', [])),
         "plume_history_iterations": list(getattr(sim, 'plume_history_iterations', [0])),
         "plume_history_dx": list(getattr(sim, 'plume_history_dx', [float(getattr(sim, 'dx', 0.04))])),
         "plume_dx_history": list(getattr(sim, 'plume_dx_history', [(0, float(getattr(sim, 'dx', 0.04)))])),
         "zone_history_dx": {k: list(v) for k, v in getattr(sim, 'zone_history_dx', {}).items()},
         "zone_configs": getattr(sim, 'zone_configs', None),
-        "T_histories": {i: [] for i in range(n_grids)},
+        "T_histories": {k: list(v) for k, v in T_hists.items()},
         "T_grids": [float(t) for t in getattr(sim, 'T_grids', [300.0] * n_grids)],
         "Tmap": sim.Tmap.copy() if getattr(sim, 'Tmap', None) is not None else None,
         "mask_grids": [m.copy() for m in getattr(sim, 'mask_grids', [])] if getattr(sim, 'mask_grids', None) else [],
