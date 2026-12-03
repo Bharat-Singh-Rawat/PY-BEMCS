@@ -1820,6 +1820,8 @@ class SweepMixin:
                 "upstream_gap_mm": float(getattr(sim_temp, 'upstream_gap_mm', 0.0)),
                 "grid_x_starts": getattr(sim_temp, 'grid_x_starts', None),
                 "grid_x_ends": getattr(sim_temp, 'grid_x_ends', None),
+                "hole_centers": getattr(sim_temp, 'hole_centers', None),
+                "geometry": getattr(sim_temp, 'geometry', None),
                 "grids": scenario_params.get("grids", []),
                 "params": scenario_params,
             }
@@ -1844,7 +1846,7 @@ class SweepMixin:
             for k in ("Lx", "Ly"):
                 if d_data.get(k) is not None:
                     setattr(self.sim, k, float(d_data[k]))
-            for k in ("V", "isBound", "Tmap", "mask_grids", "T_grids", "x_coords", "y_coords", "zone_configs", "grid_x_starts", "grid_x_ends", "grids"):
+            for k in ("V", "isBound", "Tmap", "mask_grids", "T_grids", "x_coords", "y_coords", "zone_configs", "grid_x_starts", "grid_x_ends", "hole_centers", "geometry", "grids"):
                 if d_data.get(k) is not None:
                     setattr(self.sim, k, d_data[k])
             if "truncate_downstream_plume" in d_data:

@@ -48,6 +48,7 @@ class FieldDiagnosticWindow(QWidget):
         "V_dc(x,y) Static Vacuum Potential",
         "|E_static| Static Vacuum Field",
         "Space-Charge Potential (V - V_dc)",
+        "Mid Potential",
     ]
 
     UNITS_E = ["kV/cm", "V/m", "kV/mm"]
@@ -362,6 +363,11 @@ class FieldDiagnosticWindow(QWidget):
             cbar_title = "V - V_dc [V]"
             self.ax.set_title("Space-Charge Induced Potential Deformation (V - V_dc) [V]", fontsize=10, fontweight="bold")
 
+        is_mid_potential = (mode == "Mid Potential")
+        self.chk_overlay_arrows.setEnabled(not is_mid_potential and not is_stream_only)
+        self.spin_density.setEnabled(not is_mid_potential and not is_stream_only)
+        self.chk_contours.setEnabled(not is_mid_potential and not is_stream_only)
+
         # ── Render scalar color map ──
         if data_to_plot is not None and not is_stream_only:
             # Mask grid interiors for clean aesthetics
@@ -487,6 +493,42 @@ class FieldDiagnosticWindow(QWidget):
                 scale=32, width=0.0022, headwidth=3.5, headlength=4.0
             )
 
+        # ── Mid Potential 1D Profile Mode ──
+        if is_mid_potential:
+            x_1d, v_mid, y_c_actual = self._get_mid_potential_profile(sim, X, Y, V)
+            self.ax.plot(x_1d, v_mid, color="#2563eb", linewidth=2.0, label="V(x) Mid Potential", zorder=4)
+            self.ax.axhline(0.0, color="#dc2626", linestyle=":", linewidth=1.4, label="0 V", zorder=3)
+
+            if self.chk_grids.isChecked():
+                grid_spans = self._get_grid_spans(sim)
+                for idx, (xs, xe, glabel) in enumerate(grid_spans):
+                    lbl = "Grids" if idx == 0 else None
+                    self.ax.axvline(xs, color="#0f172a", linestyle=":", linewidth=1.2, alpha=0.85, label=lbl, zorder=2)
+                    self.ax.axvline(xe, color="#0f172a", linestyle=":", linewidth=1.2, alpha=0.85, zorder=2)
+                    self.ax.axvspan(xs, xe, color="#94a3b8", alpha=0.12, zorder=1)
+                    self.ax.text(
+                        0.5 * (xs + xe), 0.98, glabel,
+                        transform=self.ax.get_xaxis_transform(),
+                        ha="center", va="top", fontsize=8, fontweight="bold", color="#334155"
+                    )
+
+            self.ax.grid(True, linestyle="--", alpha=0.25)
+            self.ax.set_xlim(0, sim.Lx)
+            y_min = float(min(np.nanmin(v_mid), 0.0))
+            y_max = float(max(np.nanmax(v_mid), 0.0))
+            y_span = y_max - y_min
+            pad = 0.08 * y_span if y_span > 1e-6 else 10.0
+            self.ax.set_ylim(y_min - pad, y_max + pad)
+            self.ax.set_xlabel("Axial Position [mm]")
+            self.ax.set_ylabel("Potential V [V]")
+            self.ax.set_title(f"Mid Potential vs Axial Distance (y = {y_c_actual:.2f} mm)", fontsize=10, fontweight="bold")
+            self.ax.legend(loc="best", fontsize=8, framealpha=0.88)
+
+            self.fig.tight_layout(rect=(0, 0, 0.98, 1))
+            self.canvas.draw_idle()
+            self._update_analytics(sim, E_mag, Ex, Ey, V, Vdc, scale_e, unit_label)
+            return
+
         # ── Draw Grid Electrodes ──
         if self.chk_grids.isChecked() and hasattr(sim, "isBound") and sim.isBound is not None and sim.isBound.shape == X.shape:
             is_bound = sim.isBound.copy()
@@ -580,21 +622,76 @@ class FieldDiagnosticWindow(QWidget):
         else:
             self.lbl_grid_volts.setText("Grids: —")
 
+    @staticmethod
+    def _get_centerline_y(sim, Y):
+        """Return the radial/transverse centerline coordinate (mm) for the primary aperture."""
+        hole_centers = getattr(sim, "hole_centers", None)
+        if hole_centers and len(hole_centers) > 0:
+            return float(hole_centers[0])
+        geometry = getattr(sim, "geometry", "half_hole")
+        ly = float(getattr(sim, "Ly", Y[-1, 0] if Y.shape[0] > 0 else 3.0))
+        if geometry == "one_hole":
+            return 0.5 * ly
+        if geometry == "two_holes":
+            return 0.25 * ly
+        return 0.0
+
+    def _get_mid_potential_profile(self, sim, X, Y, V):
+        """Return (x_1d_mm, v_mid_V, y_actual_mm) along the primary aperture centerline."""
+        y_c = self._get_centerline_y(sim, Y)
+        y_1d = Y[:, 0]
+        y_c_idx = int(np.argmin(np.abs(y_1d - y_c)))
+        return X[0, :], V[y_c_idx, :], float(y_1d[y_c_idx])
+
+    @staticmethod
+    def _get_grid_spans(sim):
+        """Return list of (x_start_mm, x_end_mm, label) tuples for all grid electrodes."""
+        grid_x_starts = getattr(sim, "grid_x_starts", None)
+        grid_x_ends = getattr(sim, "grid_x_ends", None)
+        if grid_x_starts and grid_x_ends and len(grid_x_starts) == len(grid_x_ends):
+            return [(float(xs), float(xe), f"G{i + 1}") for i, (xs, xe) in enumerate(zip(grid_x_starts, grid_x_ends))]
+        grids = getattr(sim, "grids", None) or []
+        spans = []
+        cur_x = float(getattr(sim, "upstream_gap_mm", 0.0))
+        for i, g in enumerate(grids):
+            t = float(g.get("t", 0.0))
+            gap = float(g.get("gap", 0.0))
+            spans.append((cur_x, cur_x + t, f"G{i + 1}"))
+            cur_x += t + gap
+        return spans
+
     def _on_mouse_move(self, event):
         """Show instantaneous coordinates and field values under mouse cursor."""
         sim = self._current_sim
         if event.inaxes != self.ax or sim is None or not hasattr(sim, "V"):
             return
         x_mm, y_mm = event.xdata, event.ydata
-        if x_mm is None or y_mm is None or x_mm < 0 or x_mm > sim.Lx or y_mm < 0 or y_mm > sim.Ly:
+        if x_mm is None or y_mm is None or x_mm < 0 or x_mm > sim.Lx:
             return
 
         unit_e = self.combo_unit.currentText()
         scale_e = 1e-5 if unit_e == "kV/cm" else (1e-6 if unit_e == "kV/mm" else 1.0)
 
-        # Lookup nearest index
-        ix = int(np.clip(round(x_mm / sim.dx), 0, sim.nx - 1))
-        iy = int(np.clip(round(y_mm / sim.dy), 0, sim.ny - 1))
+        x_1d = sim.X[0, :] if hasattr(sim, "X") and sim.X is not None and sim.X.shape == sim.V.shape else np.linspace(0, sim.Lx, sim.V.shape[1])
+        ix = int(np.argmin(np.abs(x_1d - x_mm)))
+
+        if self.combo_mode.currentText() == "Mid Potential":
+            Y = sim.Y if hasattr(sim, "Y") and sim.Y is not None and sim.Y.shape == sim.V.shape else np.linspace(0, getattr(sim, "Ly", 3.0), sim.V.shape[0])[:, None]
+            y_c = self._get_centerline_y(sim, Y)
+            iy = int(np.argmin(np.abs(Y[:, 0] - y_c)))
+            v_val = sim.V[iy, ix]
+            ex_val = sim.Ex[iy, ix] * scale_e if hasattr(sim, "Ex") and sim.Ex is not None else np.nan
+            self.lbl_hover.setText(
+                f"Cursor: x = {x_mm:.3f} mm (y = {Y[iy, 0]:.2f} mm)  ⟶  "
+                f"V = {v_val:.1f} V | Ex = {ex_val:+.2f} {unit_e}"
+            )
+            return
+
+        if y_mm < 0 or y_mm > sim.Ly:
+            return
+
+        y_1d = sim.Y[:, 0] if hasattr(sim, "Y") and sim.Y is not None and sim.Y.shape == sim.V.shape else np.linspace(0, sim.Ly, sim.V.shape[0])
+        iy = int(np.argmin(np.abs(y_1d - y_mm)))
 
         v_val = sim.V[iy, ix] if hasattr(sim, "V") else np.nan
         ex_val = sim.Ex[iy, ix] * scale_e if hasattr(sim, "Ex") else np.nan
