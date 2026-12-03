@@ -252,7 +252,7 @@ class PoissonCPUMixin:
 
             # Solve J * delta_V = -F
             try:
-                delta_V_flat, exitCode = spla.bicgstab(J, -F, tol=1e-5, maxiter=200)
+                delta_V_flat, exitCode = spla.bicgstab(J, -F, rtol=1e-5, maxiter=200)
                 if exitCode != 0:
                     delta_V_flat = spla.spsolve(J, -F)
             except Exception:

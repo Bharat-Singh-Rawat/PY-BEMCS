@@ -633,6 +633,29 @@ class ExportMixin:
                             self._update_ebs_scroll_range(cur_it)
                         if hasattr(self, '_update_div_scroll_range'):
                             self._update_div_scroll_range(cur_it)
+                        if hasattr(self, 'ax_ebs') and hasattr(self, 'ebs_history'):
+                            ebs_slice = [v for v in self.ebs_history[:h_idx + 1] if v is not None and np.isfinite(v)]
+                            if ebs_slice:
+                                ebs_win = ebs_slice[-getattr(self, '_EBS_WINDOW', 400):]
+                                min_v = float(min(ebs_win))
+                                max_v = float(max(ebs_win))
+                                if max_v <= min_v:
+                                    max_v = min_v + 1.0
+                                pad = max(15.0, abs(max_v - min_v) * 0.15)
+                                self.ax_ebs.set_ylim(min_v - pad, max_v + pad)
+                            else:
+                                self.ax_ebs.set_ylim(-100, 100)
+                        if hasattr(self, 'ax_div'):
+                            vis_cfg = getattr(self, '_div_curve_visible', {'grid': True, 'mid': True})
+                            vis_divs = []
+                            if vis_cfg.get('grid', True) and hasattr(self, 'div_history'):
+                                vis_divs.extend([d for d in self.div_history[:h_idx + 1] if d is not None and np.isfinite(d)])
+                            if vis_cfg.get('mid', True) and hasattr(self, 'div_mid_history'):
+                                vis_divs.extend([d for d in self.div_mid_history[:h_idx + 1] if d is not None and np.isfinite(d)])
+                            if vis_divs:
+                                self.ax_div.set_ylim(0, max(45, float(max(vis_divs)) * 1.1))
+                            else:
+                                self.ax_div.set_ylim(0, 45)
 
                     self._apply_scatter_particles_for_gif(frame_meta)
                     self.canvas.draw()
