@@ -66,7 +66,7 @@ class ParallelSweepWorker(QThread):
     sweep_error = pyqtSignal(str)                    # (error_message)
     scenario_action_needed = pyqtSignal(int, dict)   # (scenario_idx, advisory_info)
 
-    def __init__(self, sweep_config: dict, base_params: dict, n_cores: int = None, scatter_limit=2000, parent=None, remaining_indices: list = None, existing_results: list = None, held_scenarios: list = None, track_particles: bool = False, custom_params_map: dict = None, ignore_convergence: bool = False):
+    def __init__(self, sweep_config: dict, base_params: dict, n_cores: int = None, scatter_limit=2000, parent=None, remaining_indices: list = None, existing_results: list = None, held_scenarios: list = None, track_particles: bool = False, custom_params_map: dict = None, ignore_convergence: bool = False, checkpoint_files: dict = None, resume_from_checkpoint: bool = False):
         super().__init__(parent)
         self.sweep_config = sweep_config
         self.base_params = base_params
@@ -74,6 +74,8 @@ class ParallelSweepWorker(QThread):
         self.scatter_limit = scatter_limit
         self.remaining_indices = set(remaining_indices) if remaining_indices is not None else None
         self.ignore_convergence = bool(ignore_convergence)
+        self.checkpoint_files = dict(checkpoint_files) if isinstance(checkpoint_files, dict) else {}
+        self.resume_from_checkpoint = bool(resume_from_checkpoint)
         self.existing_results = list(existing_results) if existing_results is not None else []
         self.held_scenarios = set(held_scenarios) if held_scenarios is not None else set()
         self._all_payloads_ref = []
@@ -557,6 +559,8 @@ class ParallelSweepWorker(QThread):
                 "track_particles": bool(getattr(self, 'track_particles_enabled', False)),
                 "active_view_file": self.active_view_file,
                 "scatter_limit": getattr(self, 'scatter_limit', 2000),
+                "checkpoint_file": self.checkpoint_files.get(scen_idx),
+                "resume_from_checkpoint": self.resume_from_checkpoint,
             })
         self._all_payloads_ref = payloads
 

@@ -14,16 +14,18 @@ At high plasma densities ($n_0 \gtrsim 5 \times 10^{17}\text{–}10^{19}\text{ m
 
 PY-BEMCS models electrons using **two separate, simultaneous mechanisms** that couple to ions solely through the electrostatic Poisson equation ($\nabla^2 V = -\rho / \varepsilon_0$):
 
-### 1.1 Global Boltzmann Electron Fluid (Implicit in Poisson)
-In [`PoissonCPUMixin._recalc_poisson_cpu`](../physics/mixins/poisson_cpu.py#L40-L43) and [`PoissonGPUMixin._recalc_poisson_gpu`](../physics/mixins/poisson_gpu.py#L43-L45), an analytic Boltzmann electron charge density is added at **every** non-Dirichlet cell in the domain (`rhs_rho_mask`), including the optics gap and downstream plume:
-$$\rho_{e,\text{Boltz}}(x, y) = -q \, n_0 \exp\!\left(\frac{\min(V(x,y), V_{\text{plasma}}) - V_{\text{plasma}}}{T_{e,\text{up}}}\right)$$
-- **Upstream chamber ($V \approx V_{\text{plasma}}$):** $\rho_{e,\text{Boltz}} \approx -q n_0$, neutralizing the injected upstream ions and forming the plasma meniscus.
-- **Optics & normal plume ($V \ll V_{\text{plasma}}$):** Since $V_{\text{plasma}} = V_s + \Delta V_{\text{offset}}$ (e.g., $1126\text{ V}$ in [`configNSTAR.json`](../configurations/configNSTAR.json)), at $V_{\text{plume}} \sim 0\text{ V}$ the exponent is $-1126 / 4.3 \approx -262$, so $\rho_{e,\text{Boltz}} \approx 0$.
-- **Virtual anode interaction:** Because there is no spatial mask restricting $\rho_{e,\text{Boltz}}$ to $x < x_{\text{screen}}$, if an unneutralized plume ever rises toward $V_{\text{plasma}}$, the upstream Boltzmann fluid turns on inside the plume and artificially clamps $V_{\text{plume}}$ near $V_{\text{plasma}}$.
+### 1.1 Two-Region Boltzmann Electron Fluid (Implicit in Poisson)
+In [`PoissonCPUMixin._recalc_poisson_cpu`](../physics/mixins/poisson_cpu.py#L43-L55) and [`PoissonGPUMixin._recalc_poisson_gpu`](../physics/mixins/poisson_gpu.py#L43-L55), an analytic Boltzmann electron charge density is added at every non-Dirichlet cell in the domain (`rhs_rho_mask`):
+- **Default (`boltzmann_plume = False`):** A single global upstream Boltzmann relation is applied across all non-Dirichlet cells:
+  $$\rho_{e,\text{up}}(x, y) = -q \, n_0 \exp\!\left(\frac{\min(V(x,y), V_{\text{plasma}}) - V_{\text{plasma}}}{T_{e,\text{up}}}\right)$$
+  - **Upstream chamber ($V \approx V_{\text{plasma}}$):** $\rho_{e,\text{up}} \approx -q n_0$, neutralizing the injected upstream ions and forming the plasma meniscus.
+  - **Optics & normal plume ($V \ll V_{\text{plasma}}$):** At $V_{\text{plume}} \sim 0\text{ V}$, the exponent is strongly negative, so $\rho_{e,\text{up}} \approx 0$.
+  - **Virtual anode interaction:** Because there is no spatial mask restricting $\rho_{e,\text{up}}$ when `boltzmann_plume = False`, if an unneutralized plume rises toward $V_{\text{plasma}}$, the upstream Boltzmann fluid turns on inside the plume and clamps $V_{\text{plume}}$ near $V_{\text{plasma}}$.
+- **Two-Region Plume Mode (`boltzmann_plume = True`):** [`PoissonMixin._prepare_plume_boltzmann_ctx`](../physics/mixins/poisson.py#L152-L192) splits the domain at the centerline electrostatic barrier $x_{\text{saddle}}$ into an upstream region and a grounded downstream plume region (detailed in Section 3).
 
 ### 1.2 Kinetic Electron Macroparticles
-Kinetic electrons enter from three sources:
-1. **Neutralizer injection** ([`step_electrons`](../physics/step/electrons.py#L96-L151))
+Kinetic electrons can enter from three sources:
+1. **Neutralizer injection** ([`step_electrons`](../physics/step/electrons.py#L96-L151)) — automatically disabled (`num_e_neut = 0`) when `boltzmann_plume = True`, and active when `boltzmann_plume = False`.
 2. **Secondary electron emission (SEE)** from ion grid impacts ([`step_ion_interactions`](../physics/step/ion_walls.py#L271-L299))
 3. **RF co-extraction** at $x = 0.1\text{ mm}$ when `rf_enable` is active ([`step_inject`](../physics/step/injection.py#L140-L161))
 
@@ -87,56 +89,36 @@ In [`step_cex`](../physics/step/collisions.py#L23-L72), beam ions colliding with
 
 ---
 
-## 3. Most Physical Solution for Electron Injection and Plume Neutralization
+## 3. Implemented Solution: Two-Region Boltzmann Electron Fluid (`boltzmann_plume = True`)
 
-In a real gridded ion thruster, a hollow cathode neutralizer is **not** a fixed-current emitter set to $I_i$; it is a **space-charge-limited electron reservoir** coupled to a grounded far-field ($V_\infty = 0\text{ V}$). In steady state, the *net* current escaping to infinity equals $I_i$, while a much larger trapped electron population refluxes inside the positive plume potential well ($V_{\text{plume}} \sim +5\text{ to }+20\text{ V}$) so that $n_e \approx n_i$ locally.
+In a real gridded ion thruster, a hollow cathode neutralizer acts as a **space-charge-limited electron reservoir** coupled to a grounded far-field ($V_\infty = 0\text{ V}$), maintaining a trapped electron cloud inside the plume so that $n_e \approx n_i$ locally. PY-BEMCS implements this via the **Two-Region Boltzmann Electron Fluid** (`boltzmann_plume = True`):
 
-Below are the three most physical modeling approaches, ranked by suitability for PY-BEMCS:
+1. **Disabling Kinetic Neutralizer Macroparticles ([`step_electrons`](../physics/step/electrons.py#L96-L97)):**
+   - When `boltzmann_plume = True`, `num_e_neut = 0` so kinetic neutralizer electrons are not injected, eliminating $\omega_{pe}\Delta t$ stiffness and artificial $m_e$ mass-ratio artifacts in the plume.
 
-### Option A: Two-Region Boltzmann Electron Fluid (Recommended Hybrid PIC-Fluid Standard)
-This is the standard approach in dedicated ion-optics codes (`CEX2D`, `ffx`, `COLISEUM`):
-- **Upstream ($x \le x_{\text{accel,mid}}$):** Keep the existing Boltzmann relation anchored to $V_{\text{plasma}}$, $T_{e,\text{up}}$, and $n_0$.
-- **Downstream Plume ($x > x_{\text{accel,exit}}$):** Apply a separate **plume Boltzmann electron model** anchored to a grounded/floating plume reference potential $V_{\text{plume,ref}}$ (typically $0\text{ to }+15\text{ V}$, or solved from $I_e = I_i$ current balance) and neutralizer temperature $T_{e,\text{plume}}$:
-  $$n_{e,\text{plume}}(x, y) = n_{e,\text{ref}} \exp\!\left(\frac{V(x, y) - V_{\text{plume,ref}}}{T_{e,\text{plume}}}\right)$$
-  combined with a grounded right boundary $V(L_x) = 0\text{ V}$ (or far-field Robin/Boltzmann BC).
-- **Why it is ideal:**
-  - Eliminates electron time-scale stiffness ($\omega_{pe} \Delta t$ and artificial $m_e$ mass-ratio artifacts).
-  - Guarantees physical quasi-neutrality ($n_e \approx n_i$) and realistic plume potential ($V_{\text{plume}} \sim +5\text{–}20\text{ V}$) across all densities ($10^{15}\text{–}10^{19}\text{ m}^{-3}$).
-  - Properly restores the accel-to-plume decelerating lens ($-180\text{ V} \to 0\text{ V}$) without virtual-anode blow-up.
+2. **Centerline Saddle-Point Evaluation ([`physics/step/probes.py`](../physics/step/probes.py#L8-L44)):**
+   - `compute_centerline_saddle_location_and_potential(sim, grids)` evaluates the true axial potential minimum $V_{\text{saddle}} = \min_x V(x, y_c)$ and its axial coordinate $x_{\text{saddle}}$ along the first aperture centerline (`hole_centers[0]`), searching from `grid_x_ends[0]` when `len(grids) >= 2`.
+   - In [`PoissonMixin._prepare_plume_boltzmann_ctx`](../physics/mixins/poisson.py#L165-L170), $x_{\text{saddle}}$ is clamped to `x_saddle >= grid_x_starts[-1]` in multi-grid optics so plume electrons never leak upstream of the accel grid.
 
-### Option B: Fully Kinetic Neutralizer with Grounded Far-Field + Trapped-Electron Refluxing
-If retaining fully kinetic electron macroparticles in [`step_electrons`](../physics/step/electrons.py):
-1. **Anchor the plume potential:** Replace the floating Neumann BC at $x = L_x$ with a grounded Dirichlet BC ($V(L_x) = 0\text{ V}$, or $V = V_{\text{ref}}$) so the plume has a physical ground reference.
-2. **Reflect trapped electrons at $x = L_x$:** Instead of deleting every electron that crosses $x > L_x$, reflect electrons whose axial kinetic energy is below the ambipolar barrier ($\frac{1}{2} m_e v_x^2 < q \max(V(L_x) - V_\infty, 0)$), and only absorb high-energy tail electrons that can escape to infinity. This creates the physical trapped electron cloud without requiring excessive injection rates.
-3. **Space-charge-limited / quasi-neutrality injection inside the plume:** Inject electrons downstream of the accel grid (e.g., `neut_mid_plume = True` or $x_{\text{neut}} \approx x_{\text{exit}} + 0.5\text{ mm}$) with a **half-Maxwellian** directed upstream/across the beam, and modulate the injection rate based on local charge deficit ($n_i - n_e$) or cathode potential ($V(x_{\text{neut}}) > V_{\text{cath}}$) rather than capping at $I_{e,\text{inj}} = I_i$.
-4. **Resolve electron timescales:** Solve Poisson every step (`iteration % 1 == 0`) and remove or raise the `n_sub <= 50` cap when kinetic plume neutralization is active.
+3. **Two-Region Spatial Split & Grounded Right Boundary ([`PoissonMixin._prepare_plume_boltzmann_ctx`](../physics/mixins/poisson.py#L152-L192), [`poisson_cpu.py`](../physics/mixins/poisson_cpu.py#L43-L61), [`poisson_gpu.py`](../physics/mixins/poisson_gpu.py#L43-L61)):**
+   - **Grounded Right Boundary:** Enabling `boltzmann_plume` sets `self.plume_dirichlet_right = True` and rebuilds the sparse Laplacian matrix so the right boundary ($x = L_x$) is a **Dirichlet boundary** fixed at $V(L_x) = V_{\text{plume,ref}}$ (default $0.0\text{ V}$).
+   - **Upstream Region (`~plume_mask`, $x < x_{\text{saddle}}$):** Retains the upstream Boltzmann relation anchored to $V_{\text{plasma}}$, $T_{e,\text{up}}$, and $n_0$:
+     $$\rho_{e,\text{up}}(x, y) = -q \, n_0 \exp\!\left(\frac{\min(V(x,y), V_{\text{plasma}}) - V_{\text{plasma}}}{T_{e,\text{up}}}\right)$$
+   - **Downstream Plume Region (`plume_mask`, $(x \ge x_{\text{saddle}}) \land \neg \text{isBound}$):** Applies the plume Boltzmann electron fluid anchored to $V_{\text{plume,ref}}$ and $T_{e,\text{plume}} = \max(T_e, 0.1\text{ eV})$:
+     $$\rho_{e,\text{plume}}(x, y) = -q \, n_{e,\text{ref}} \exp\!\left(\frac{\min(V(x,y), V_{\text{plume,ref}}) - V_{\text{plume,ref}}}{T_{e,\text{plume}}}\right)$$
+   - **Plume Reference Density ($n_{e,\text{ref}}$):** Sampled strictly downstream of the final grid exit (`(self.X > x_exit) & (~self.isBound)`) as the **95th percentile** of positive ion charge density $\rho / q$, preventing the compressed beam waist inside the accel aperture from inflating $n_{e,\text{ref}}$.
+   - **Self-Consistent Screening:** Plume electrons naturally screen the downstream half of the accel aperture up to the electrostatic barrier ($x_{\text{saddle}}$) whenever $V_{\text{saddle}}$ approaches $0\text{ V}$, while remaining exponentially suppressed when the barrier is strongly negative.
 
-### Option C: Immediate Flux-Scaled Injection Workaround (No Solver/BC Changes)
-If testing strictly within the existing kinetic injection framework without changing Poisson BCs or adding refluxing:
-- Inject inside the plume (`neut_mid_plume = True`) rather than at `x = Lx` (`neut_x = 10.0`).
-- Scale the injected electron count by the velocity ratio so that single-pass electron density approaches ion density:
-  $$N_{e,\text{inj}} \approx N_{i,\text{transmitted}} \cdot \frac{v_{e,\text{th}}}{v_i}$$
-  *(Note: Without a grounded $V(L_x) = 0\text{ V}$ boundary, over-injecting electrons with a floating Neumann BC risks swinging $V_{\text{plume}}$ strongly negative into a virtual cathode, so this must be paired with either $V(L_x) = 0\text{ V}$ or feedback clamping.)*
+4. **Nonlinear Poisson Stability Clamping ([`poisson_cpu.py`](../physics/mixins/poisson_cpu.py#L32-L37)):**
+   - Asymmetric potential-update clamping uses `te_val = min(Te_up, Te_plume)` (`up_limit = min(1.5 * te_val, 15.0)`, `down_limit = min(3.0 * te_val, 20.0)`) together with Anderson acceleration and backtracking so the two-region exponential source converges smoothly across high densities.
 
 ---
 
 ## Summary Table
 
-| Aspect | Current Behavior (`neut_match_ion = True`) | Physical Reality |
+| Aspect | Kinetic Flux-Matched (`boltzmann_plume = False`, `neut_match_ion = True`) | Implemented Two-Region Boltzmann (`boltzmann_plume = True`) |
 | :--- | :--- | :--- |
-| **Injection rate** | $I_{e,\text{inj}} = I_{i,\text{exit}}$ | SCL emission; net escaping $I_e = I_i$, trapped $n_e \approx n_i$ |
-| **Injection location** | $0.9(L_x - x_{\text{exit}})$ or clamped to $x = L_x$ | Plume/cathode region with grounded far-field ($V_\infty = 0\text{ V}$) |
-| **Right boundary ($x = L_x$)** | Neumann $\partial V/\partial x = 0$; absorbs all $e^-$ | Grounded reference + traps low-energy $e^-$ in ambipolar well |
-| **Plume $n_e / n_i$** | $\sim v_i / v_{e,\text{th}} \ll 1$ (under-neutralized) | $\approx 1$ (quasi-neutral, $V_{\text{plume}} \sim +5\text{–}20\text{ V}$) |
-| **High-$n_0$ divergence** | Virtual anode + over-perveant meniscus; `current_div` at `x_exit_last` unaffected | Over-perveant meniscus dominates `x_exit_last`; neutralized plume prevents virtual-anode flare |
-
----
-
-## 4. Implemented Refinements (Two-Region Boltzmann Plume & Saddle-Point Probe)
-
-1. **Centerline Saddle-Point Evaluation ([`physics/step/probes.py`](../physics/step/probes.py), [`physics/mixins/domain.py`](../physics/mixins/domain.py)):**
-   - Replaced the fixed Grid-2 axial midpoint probe with `compute_centerline_saddle_location_and_potential(sim, grids)` / `compute_centerline_saddle_potential(sim, grids)`, which evaluates the true axial minimum $\min_x V(x, y_c)$ and its axial coordinate $x_{\text{saddle}}$ along the first aperture centerline (`hole_centers[0]`) starting from `grid_x_ends[0]` (when `len(grids) >= 2`).
-2. **Saddle-Anchored Boltzmann Plume Region ([`PoissonMixin._prepare_plume_boltzmann_ctx`](../physics/mixins/poisson.py)):**
-   - Updated `plume_mask` from `(self.X > x_exit) & (~self.isBound)` to `(self.X >= x_saddle) & (~self.isBound)` (clamped to `x_saddle >= grid_x_starts[-1]` in multi-grid optics so plume electrons never leak upstream of the accel grid).
-   - Downstream plume electrons now naturally screen the downstream half of the accel aperture up to the electrostatic barrier (`x_saddle`) whenever $V_{\text{saddle}}$ approaches $0\text{ V}$, while remaining exponentially suppressed ($\exp((V - V_{\text{plume,ref}})/T_e) \approx 0$) when the barrier is strongly negative.
-   - Reference density `n_e_plume_ref` continues to be sampled strictly downstream of `x_exit` (`(self.X > x_exit) & (~self.isBound)`) so the compressed beam waist inside the aperture does not inflate the plume reference density.
+| **Plume electron model** | Kinetic macroparticles injected at $I_{e,\text{inj}} = I_{i,\text{exit}}$ | Analytic Boltzmann fluid anchored at $x \ge x_{\text{saddle}}$ (`num_e_neut = 0`) |
+| **Reference / Right BC ($x = L_x$)** | Floating Neumann $\partial V/\partial x = 0$; absorbs all $e^-$ | Grounded Dirichlet $V(L_x) = V_{\text{plume,ref}}$ (default $0\text{ V}$) |
+| **Plume $n_e / n_i$** | $\sim v_i / v_{e,\text{th}} \ll 1$ (under-neutralized) | Self-consistent quasi-neutrality ($n_{e,\text{ref}}$ from 95th-percentile downstream $\rho/q$) |
+| **High-$n_0$ divergence** | Virtual anode + over-perveant meniscus; `current_div` at `x_exit_last` unaffected | Eliminates virtual-anode flare downstream; over-perveant meniscus governs `x_exit_last` |

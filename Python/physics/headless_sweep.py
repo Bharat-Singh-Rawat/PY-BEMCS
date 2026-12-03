@@ -44,6 +44,231 @@ def _is_parent_alive(parent_pid: int) -> bool:
         return False
 
 
+def _save_sim_checkpoint(checkpoint_file, sim, scenario_iters, first_grid_entry_iter,
+                         last_valid_div, last_valid_div_mid, comp_time_s, hist_dict):
+    """Persist full simulator state to disk so a scenario can resume from its exact iteration."""
+    if not checkpoint_file:
+        return
+    num_p = int(getattr(sim, 'num_p', 0))
+    num_e = int(getattr(sim, 'num_e', 0))
+    ckpt = {
+        "scenario_iters": int(scenario_iters),
+        "first_grid_entry_iter": first_grid_entry_iter,
+        "last_valid_div": float(last_valid_div),
+        "last_valid_div_mid": float(last_valid_div_mid),
+        "comp_time_s": float(comp_time_s),
+        "hist_dict": hist_dict,
+        "nx": int(sim.nx),
+        "ny": int(sim.ny),
+        "Lx": float(sim.Lx),
+        "Ly": float(sim.Ly),
+        "dx": float(sim.dx),
+        "dy": float(sim.dy),
+        "x_coords": sim.x_coords.copy(),
+        "y_coords": sim.y_coords.copy(),
+        "X": sim.X.copy(),
+        "Y": sim.Y.copy(),
+        "dx_cells": sim.dx_cells.copy(),
+        "dy_cells": sim.dy_cells.copy(),
+        "dx_min": float(sim.dx_min),
+        "dx_max": float(sim.dx_max),
+        "hx_cells": sim.hx_cells.copy(),
+        "cvol_r_1d": sim.cvol_r_1d.copy(),
+        "cvol_x_1d": sim.cvol_x_1d.copy(),
+        "cell_vol_1d": sim.cell_vol_1d.copy(),
+        "cell_vol_2d": sim.cell_vol_2d.copy(),
+        "cell_area_1d": sim.cell_area_1d.copy(),
+        "cell_area_2d": sim.cell_area_2d.copy(),
+        "zone_configs": copy.deepcopy(getattr(sim, 'zone_configs', None)),
+        "zone_boundaries": getattr(sim, 'zone_boundaries', None),
+        "zone_dx": getattr(sim, 'zone_dx', None),
+        "zone_offsets": getattr(sim, 'zone_offsets', None),
+        "isBound": sim.isBound.copy(),
+        "V_fixed": sim.V_fixed.copy(),
+        "V_dc": getattr(sim, 'V_dc', None).copy() if getattr(sim, 'V_dc', None) is not None else None,
+        "Vdc": getattr(sim, 'Vdc', None).copy() if getattr(sim, 'Vdc', None) is not None else None,
+        "V": sim.V.copy(),
+        "Ex": sim.Ex.copy(),
+        "Ey": sim.Ey.copy(),
+        "rho": sim.rho.copy(),
+        "Tmap": sim.Tmap.copy(),
+        "T_grids": [float(t) for t in getattr(sim, 'T_grids', [])],
+        "mask_grids": [m.copy() for m in getattr(sim, 'mask_grids', [])],
+        "damage_map": sim.damage_map.copy(),
+        "eroded_depth": sim.eroded_depth.copy(),
+        "accum_ppc_map": sim.accum_ppc_map.copy(),
+        "accum_cex_ppc_map": sim.accum_cex_ppc_map.copy(),
+        "current_ppc_map": sim.current_ppc_map.copy(),
+        "current_cex_ppc_map": sim.current_cex_ppc_map.copy(),
+        "ppc_steps_count": int(getattr(sim, 'ppc_steps_count', 0)),
+        "num_p": num_p,
+        "p_x": sim.p_x[:num_p].copy(),
+        "p_y": sim.p_y[:num_p].copy(),
+        "p_vx": sim.p_vx[:num_p].copy(),
+        "p_vy": sim.p_vy[:num_p].copy(),
+        "p_vz": sim.p_vz[:num_p].copy(),
+        "p_isCEX": sim.p_isCEX[:num_p].copy(),
+        "num_e": num_e,
+        "e_x": sim.e_x[:num_e].copy(),
+        "e_y": sim.e_y[:num_e].copy(),
+        "e_vx": sim.e_vx[:num_e].copy(),
+        "e_vy": sim.e_vy[:num_e].copy(),
+        "e_vz": sim.e_vz[:num_e].copy(),
+        "scalars": {
+            "iteration": int(getattr(sim, 'iteration', 0)),
+            "injected_ions": float(getattr(sim, 'injected_ions', 0.0)),
+            "transmitted_ions": float(getattr(sim, 'transmitted_ions', 0.0)),
+            "entered_optics": float(getattr(sim, 'entered_optics', 0.0)),
+            "first_grid_entry_iter": getattr(sim, 'first_grid_entry_iter', None),
+            "exit_ion_current_avg": float(getattr(sim, 'exit_ion_current_avg', 0.0)),
+            "exit_ion_current_step": float(getattr(sim, 'exit_ion_current_step', 0.0)),
+            "min_pot": float(getattr(sim, 'min_pot', 0.0)),
+            "current_div": float(getattr(sim, 'current_div', np.nan)),
+            "current_div_mid": float(getattr(sim, 'current_div_mid', np.nan)),
+            "_has_stability_remeshed": bool(getattr(sim, '_has_stability_remeshed', False)),
+            "_stability_remesh_iter": getattr(sim, '_stability_remesh_iter', None),
+            "_current_plume_factor": float(getattr(sim, '_current_plume_factor', 4.0)),
+            "_last_remesh_plume_factor": getattr(sim, '_last_remesh_plume_factor', None),
+            "_poisson_nr_streak": int(getattr(sim, '_poisson_nr_streak', 0)),
+            "_poisson_direct_nr_remaining": int(getattr(sim, '_poisson_direct_nr_remaining', 0)),
+        },
+        "sim_histories": {
+            k: list(getattr(sim, k, []))
+            for k in (
+                "energy_history_t", "energy_history_ke_i", "energy_history_ke_e",
+                "energy_history_fe", "energy_history_tot",
+                "charge_history_t", "charge_history_q_i", "charge_history_q_e",
+                "charge_history_q_b", "charge_history_q_free", "charge_history_q_net",
+                "potential_history", "ion_current_history",
+                "substep_history_iter", "substep_history_ion", "substep_history_e",
+                "plume_history_iterations", "plume_history_dx", "plume_dx_history",
+            )
+        },
+        "zone_history_dx": {k: list(v) for k, v in getattr(sim, 'zone_history_dx', {}).items()},
+    }
+    write_scenario_state(checkpoint_file, ckpt)
+
+
+def _restore_sim_checkpoint(checkpoint_file, sim):
+    """Restore simulator state from checkpoint_file if present. Returns tuple or None."""
+    ckpt = read_scenario_state(checkpoint_file)
+    if not isinstance(ckpt, dict) or "V" not in ckpt:
+        return None
+
+    mesh_changed = (
+        ckpt["nx"] != sim.nx
+        or ckpt["ny"] != sim.ny
+        or not np.array_equal(ckpt["x_coords"], sim.x_coords)
+        or not np.array_equal(ckpt["y_coords"], sim.y_coords)
+    )
+    if mesh_changed:
+        sim.nx = ckpt["nx"]
+        sim.ny = ckpt["ny"]
+        sim.Lx = ckpt["Lx"]
+        sim.Ly = ckpt["Ly"]
+        sim.dx = ckpt["dx"]
+        sim.dy = ckpt["dy"]
+        sim.x_coords = ckpt["x_coords"].copy()
+        sim.y_coords = ckpt["y_coords"].copy()
+        sim.x_pts = sim.x_coords
+        sim.y_pts = sim.y_coords
+        sim.xpts = sim.x_coords
+        sim.ypts = sim.y_coords
+        sim.x_coords_m = sim.x_coords * 1e-3
+        sim.y_coords_m = sim.y_coords * 1e-3
+        sim.X = ckpt["X"].copy()
+        sim.Y = ckpt["Y"].copy()
+        sim.dx_cells = ckpt["dx_cells"].copy()
+        sim.dy_cells = ckpt["dy_cells"].copy()
+        sim.dx_min = ckpt["dx_min"]
+        sim.dx_max = ckpt["dx_max"]
+        sim.hx_cells = ckpt["hx_cells"].copy()
+        sim.cvol_r_1d = ckpt["cvol_r_1d"].copy()
+        sim.cvol_x_1d = ckpt["cvol_x_1d"].copy()
+        sim.cell_vol_1d = ckpt["cell_vol_1d"].copy()
+        sim.cell_vol_2d = ckpt["cell_vol_2d"].copy()
+        sim.cell_area_1d = ckpt["cell_area_1d"].copy()
+        sim.cell_area_2d = ckpt["cell_area_2d"].copy()
+        sim.zone_configs = copy.deepcopy(ckpt.get("zone_configs"))
+        sim.zone_boundaries = ckpt.get("zone_boundaries")
+        sim.zone_dx = ckpt.get("zone_dx")
+        sim.zone_offsets = ckpt.get("zone_offsets")
+        sim.T_map_new = np.full((sim.ny, sim.nx), 300.0, dtype=sim.Tmap.dtype)
+        sim.laplacian_lu = None
+        if hasattr(sim, '_recompute_cell_constants'):
+            sim._recompute_cell_constants()
+        if hasattr(sim, '_update_taichi_mesh_constants'):
+            sim._update_taichi_mesh_constants()
+
+    sim.isBound = ckpt["isBound"].copy()
+    sim.V_fixed = ckpt["V_fixed"].copy()
+    if ckpt.get("V_dc") is not None:
+        sim.V_dc = ckpt["V_dc"].copy()
+    if ckpt.get("Vdc") is not None:
+        sim.Vdc = ckpt["Vdc"].copy()
+    sim.V = ckpt["V"].copy()
+    sim.Ex = ckpt["Ex"].copy()
+    sim.Ey = ckpt["Ey"].copy()
+    sim.rho = ckpt["rho"].copy()
+    sim.Tmap = ckpt["Tmap"].copy()
+    sim.T_map = sim.Tmap
+    sim.T_grids = list(ckpt.get("T_grids", []))
+    sim.mask_grids = [m.copy() for m in ckpt.get("mask_grids", [])]
+    sim.damage_map = ckpt["damage_map"].copy()
+    sim.eroded_depth = ckpt["eroded_depth"].copy()
+    sim.accum_ppc_map = ckpt["accum_ppc_map"].copy()
+    sim.accum_cex_ppc_map = ckpt["accum_cex_ppc_map"].copy()
+    sim.current_ppc_map = ckpt["current_ppc_map"].copy()
+    sim.current_cex_ppc_map = ckpt["current_cex_ppc_map"].copy()
+    sim.ppc_steps_count = int(ckpt.get("ppc_steps_count", 0))
+
+    num_p = int(ckpt["num_p"])
+    if num_p > sim.max_p:
+        new_cap = max(num_p, int(sim.max_p * 1.5))
+        for attr in ("p_x", "p_y", "p_vx", "p_vy", "p_vz"):
+            setattr(sim, attr, np.zeros(new_cap, dtype=getattr(sim, attr).dtype))
+        sim.p_isCEX = np.zeros(new_cap, dtype=bool)
+        sim.max_p = new_cap
+    if num_p > 0:
+        sim.p_x[:num_p] = ckpt["p_x"]
+        sim.p_y[:num_p] = ckpt["p_y"]
+        sim.p_vx[:num_p] = ckpt["p_vx"]
+        sim.p_vy[:num_p] = ckpt["p_vy"]
+        sim.p_vz[:num_p] = ckpt["p_vz"]
+        sim.p_isCEX[:num_p] = ckpt["p_isCEX"]
+    sim.num_p = num_p
+
+    num_e = int(ckpt["num_e"])
+    if num_e > sim.max_e:
+        new_cap = max(num_e, int(sim.max_e * 1.5))
+        for attr in ("e_x", "e_y", "e_vx", "e_vy", "e_vz"):
+            setattr(sim, attr, np.zeros(new_cap, dtype=getattr(sim, attr).dtype))
+        sim.max_e = new_cap
+    if num_e > 0:
+        sim.e_x[:num_e] = ckpt["e_x"]
+        sim.e_y[:num_e] = ckpt["e_y"]
+        sim.e_vx[:num_e] = ckpt["e_vx"]
+        sim.e_vy[:num_e] = ckpt["e_vy"]
+        sim.e_vz[:num_e] = ckpt["e_vz"]
+    sim.num_e = num_e
+
+    for k, v in ckpt.get("scalars", {}).items():
+        setattr(sim, k, v)
+    for k, v in ckpt.get("sim_histories", {}).items():
+        setattr(sim, k, list(v))
+    sim.exit_ion_current_history = sim.ion_current_history
+    sim.zone_history_dx = {k: list(v) for k, v in ckpt.get("zone_history_dx", {}).items()}
+
+    return (
+        int(ckpt["scenario_iters"]),
+        ckpt.get("first_grid_entry_iter"),
+        float(ckpt.get("last_valid_div", 0.0)),
+        float(ckpt.get("last_valid_div_mid", 0.0)),
+        float(ckpt.get("comp_time_s", 0.0)),
+        ckpt.get("hist_dict", {}),
+    )
+
+
 def write_scenario_state(state_file: str, data: dict):
     """Atomically write scenario display snapshot to disk for real-time GUI tracking."""
     if not state_file:
@@ -401,7 +626,36 @@ def run_single_sweep_scenario_worker(payload: dict) -> dict:
     last_tracked_iter = -1
     last_valid_div = 0.0
     last_valid_div_mid = 0.0
+    prev_comp_time_s = 0.0
     eff_extract_limit = 300000
+
+    checkpoint_file = payload.get("checkpoint_file")
+    if payload.get("resume_from_checkpoint") and checkpoint_file:
+        restored = _restore_sim_checkpoint(checkpoint_file, sim)
+        if restored is not None:
+            (
+                scenario_iters,
+                first_grid_entry_iter,
+                last_valid_div,
+                last_valid_div_mid,
+                prev_comp_time_s,
+                hd,
+            ) = restored
+            iter_hist = list(hd.get("iter_hist", iter_hist))
+            time_hist = list(hd.get("time_hist", time_hist))
+            div_hist = list(hd.get("div_hist", div_hist))
+            div_mid_hist = list(hd.get("div_mid_hist", div_mid_hist))
+            ebs_hist = list(hd.get("ebs_hist", ebs_hist))
+            trans_hist = list(hd.get("trans_hist", trans_hist))
+            ion_current_hist = list(hd.get("ion_current_hist", ion_current_hist))
+            ion_current_avg_hist = list(hd.get("ion_current_avg_hist", ion_current_avg_hist))
+            trans_ions_hist = list(hd.get("trans_ions_hist", trans_ions_hist))
+            active_cells_hist = list(hd.get("active_cells_hist", active_cells_hist))
+            low_ppc_cells_hist = list(hd.get("low_ppc_cells_hist", low_ppc_cells_hist))
+            T_hists = {k: list(v) for k, v in hd.get("T_hists", T_hists).items()}
+            gif_frame_history = list(hd.get("gif_frame_history", gif_frame_history))
+            tracking_buffer = list(hd.get("tracking_buffer", tracking_buffer))
+            last_tracked_iter = int(hd.get("last_tracked_iter", last_tracked_iter))
 
     init_state = {
         "status": "running",
@@ -797,7 +1051,34 @@ def run_single_sweep_scenario_worker(payload: dict) -> dict:
     if trk_file and len(tracking_buffer) > 0:
         write_scenario_state(trk_file, tracking_buffer)
 
-    comp_time_s = scenario_timer.get_duration()
+    comp_time_s = prev_comp_time_s + scenario_timer.get_duration()
+    if checkpoint_file:
+        _save_sim_checkpoint(
+            checkpoint_file,
+            sim,
+            scenario_iters,
+            first_grid_entry_iter,
+            last_valid_div,
+            last_valid_div_mid,
+            comp_time_s,
+            {
+                "iter_hist": iter_hist,
+                "time_hist": time_hist,
+                "div_hist": div_hist,
+                "div_mid_hist": div_mid_hist,
+                "ebs_hist": ebs_hist,
+                "trans_hist": trans_hist,
+                "ion_current_hist": ion_current_hist,
+                "ion_current_avg_hist": ion_current_avg_hist,
+                "trans_ions_hist": trans_ions_hist,
+                "active_cells_hist": active_cells_hist,
+                "low_ppc_cells_hist": low_ppc_cells_hist,
+                "T_hists": T_hists,
+                "gif_frame_history": gif_frame_history,
+                "tracking_buffer": tracking_buffer,
+                "last_tracked_iter": last_tracked_iter,
+            },
+        )
     t_sim_us = (sim.iteration * sim.dt * 1e6) if hasattr(sim, 'dt') else 0.0
     e_tot = sim.energy_history_tot[-1] if hasattr(sim, 'energy_history_tot') and sim.energy_history_tot else 0.0
     q_net = sim.charge_history_q_net[-1] if hasattr(sim, 'charge_history_q_net') and sim.charge_history_q_net else 0.0

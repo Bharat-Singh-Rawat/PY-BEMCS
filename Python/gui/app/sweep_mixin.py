@@ -782,6 +782,137 @@ class SweepMixin:
         btn.setEnabled(True)
         btn.setVisible(True)
 
+    def _ensure_sweep_checkpoint_dir(self):
+        """Return a persistent temp directory for sweep scenario checkpoints."""
+        import tempfile
+        d = getattr(self, '_sweep_checkpoint_dir', None)
+        if not d or not os.path.isdir(d):
+            d = tempfile.mkdtemp(prefix="pybemcs_ckpt_")
+            self._sweep_checkpoint_dir = d
+        return d
+
+    def _get_sweep_checkpoint_files(self, total_scenarios):
+        """Return {scenario_idx: checkpoint_path} mapping for all scenarios."""
+        d = self._ensure_sweep_checkpoint_dir()
+        return {i: os.path.join(d, f"ckpt_scen_{i}.pkl") for i in range(1, total_scenarios + 1)}
+
+    def _cleanup_sweep_checkpoint_dir(self):
+        """Delete persistent sweep checkpoint directory if present."""
+        import shutil
+        d = getattr(self, '_sweep_checkpoint_dir', None)
+        self._sweep_checkpoint_dir = None
+        if d and os.path.isdir(d):
+            try:
+                shutil.rmtree(d, ignore_errors=True)
+            except Exception:
+                pass
+
+    def _prompt_resume_scenarios(self, total_scenarios, n_cores):
+        """Show dialog letting the user choose which scenario(s) to continue."""
+        if os.environ.get("QT_QPA_PLATFORM") == "offscreen" or os.environ.get("PYTEST_CURRENT_TEST"):
+            cur_idx = getattr(self, 'combo_sweep_scenario', None).currentIndex() if getattr(self, 'combo_sweep_scenario', None) else 0
+            cur_scen = max(1, min(total_scenarios, cur_idx + 1))
+            return list(range(1, total_scenarios + 1)) if total_scenarios <= n_cores else [cur_scen]
+
+        from PyQt5.QtWidgets import (
+            QDialog, QVBoxLayout, QHBoxLayout, QLabel, QCheckBox,
+            QPushButton, QScrollArea, QWidget, QDialogButtonBox
+        )
+
+        cfg = self.sweep_config or {}
+        values = cfg.get("values", [])
+        param_id = cfg.get("param_id", "param")
+        param_unit = cfg.get("param_unit", "")
+        cur_idx = self.combo_sweep_scenario.currentIndex() if getattr(self, 'combo_sweep_scenario', None) else 0
+        cur_scen = max(1, min(total_scenarios, cur_idx + 1))
+
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Continue Sweep — Select Scenarios")
+        dlg.setMinimumWidth(460)
+        layout = QVBoxLayout(dlg)
+
+        if total_scenarios > n_cores:
+            info_lbl = QLabel(
+                f"<b>{total_scenarios} scenarios</b> exceed the <b>{n_cores} selected CPU cores</b>.<br>"
+                "Choose which scenario(s) to continue from their last saved state:"
+            )
+        else:
+            info_lbl = QLabel(
+                "Choose which scenario(s) to continue from their last saved state:"
+            )
+        info_lbl.setWordWrap(True)
+        layout.addWidget(info_lbl)
+
+        btn_row = QHBoxLayout()
+        btn_all = QPushButton("Select All")
+        btn_cur = QPushButton(f"Only Current (Scenario {cur_scen})")
+        btn_none = QPushButton("Clear")
+        btn_row.addWidget(btn_all)
+        btn_row.addWidget(btn_cur)
+        btn_row.addWidget(btn_none)
+        btn_row.addStretch()
+        layout.addLayout(btn_row)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setMaximumHeight(280)
+        container = QWidget()
+        vbox = QVBoxLayout(container)
+        vbox.setSpacing(4)
+
+        results_map = {
+            r.get("scenario_idx"): r
+            for r in getattr(self, 'sweep_results', [])
+            if isinstance(r, dict) and r.get("scenario_idx") is not None
+        }
+        status_map = getattr(self, '_sweep_status_dict', {}) or {}
+
+        checkboxes = []
+        default_all = (total_scenarios <= n_cores)
+        for idx in range(total_scenarios):
+            scen_num = idx + 1
+            val = values[idx] if idx < len(values) else ""
+            if isinstance(val, (int, float)):
+                val_str = (
+                    format_sci_value(val)
+                    if (param_id in ("n0_plasma", "n0") or abs(val) >= 1e4 or (0 < abs(val) <= 1e-3))
+                    else f"{val:.3g}"
+                )
+            else:
+                val_str = str(val)
+            unit_str = f" {param_unit}" if param_unit else ""
+
+            st_info = status_map.get(scen_num, {})
+            res_info = results_map.get(scen_num, {})
+            iters = st_info.get("iter", res_info.get("steady_iterations", 0))
+            label = f"Scenario {scen_num}: {param_id} = {val_str}{unit_str}  (iter {iters})"
+            cb = QCheckBox(label)
+            cb.setChecked(default_all or (scen_num == cur_scen))
+            vbox.addWidget(cb)
+            checkboxes.append((scen_num, cb))
+
+        vbox.addStretch()
+        scroll.setWidget(container)
+        layout.addWidget(scroll)
+
+        btn_all.clicked.connect(lambda: [cb.setChecked(True) for _, cb in checkboxes])
+        btn_none.clicked.connect(lambda: [cb.setChecked(False) for _, cb in checkboxes])
+        btn_cur.clicked.connect(lambda: [cb.setChecked(sn == cur_scen) for sn, cb in checkboxes])
+
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.button(QDialogButtonBox.Ok).setText("Continue Selected")
+        buttons.accepted.connect(dlg.accept)
+        buttons.rejected.connect(dlg.reject)
+        layout.addWidget(buttons)
+
+        if dlg.exec_() != QDialog.Accepted:
+            return None
+        selected = [sn for sn, cb in checkboxes if cb.isChecked()]
+        if not selected:
+            QMessageBox.information(self, "No Scenarios Selected", "Select at least one scenario to continue.")
+            return None
+        return selected
+
     def build_sweep_domain(self, force=False):
         """Build domain for the entire sweep using current left-panel parameters."""
         if getattr(self, 'sweep_config', None) is None:
@@ -834,6 +965,7 @@ class SweepMixin:
         self._single_scenario_beam_active = False
         self._sweep_completed = False
         self._sweep_ignore_convergence = False
+        self._cleanup_sweep_checkpoint_dir()
 
         self.build_domain(force=True, _from_sweep_all=True)
         self._sweep_base_params = copy.deepcopy(self.get_params()) if hasattr(self, 'get_params') else {}
@@ -915,6 +1047,8 @@ class SweepMixin:
             self._update_sweep_action_button_state()
             if hasattr(self, 'lbl_status'):
                 self.lbl_status.setText("Status: Parallel sweep paused.")
+            if getattr(self, '_sweep_ignore_convergence', False):
+                self._compile_and_show_interim_sweep_results()
             return
 
         if is_sequential_running:
@@ -951,6 +1085,8 @@ class SweepMixin:
             self._update_sweep_action_button_state()
             if hasattr(self, 'lbl_status'):
                 self.lbl_status.setText("Status: Sweep paused.")
+            if getattr(self, '_sweep_ignore_convergence', False):
+                self._compile_and_show_interim_sweep_results()
             return
 
         # Case 3: Sweep was stopped or paused -> RESUME it
@@ -989,6 +1125,31 @@ class SweepMixin:
 
         # Case A: Parallel sweep worker running/paused
         if hasattr(self, 'parallel_sweep_worker') and self.parallel_sweep_worker is not None and self.parallel_sweep_worker.isRunning():
+            import os
+            n_cores = self.sweep_config.get("n_cores") or getattr(self.parallel_sweep_worker, 'n_cores', None) or max(1, (os.cpu_count() or 16) // 2)
+            if getattr(self, '_sweep_ignore_convergence', False) or getattr(self, '_sweep_completed', False):
+                selected_indices = self._prompt_resume_scenarios(total_scenarios, n_cores)
+                if not selected_indices:
+                    return
+                cur_rem = self.parallel_sweep_worker.remaining_indices
+                cur_active_set = set(cur_rem) if cur_rem is not None else set(range(1, total_scenarios + 1))
+                if set(selected_indices) != cur_active_set:
+                    worker = self.parallel_sweep_worker
+                    self.parallel_sweep_worker = None
+                    try:
+                        worker.cancel()
+                        worker.wait(3000)
+                    except Exception:
+                        pass
+                    self._start_parallel_sweep(
+                        self.sweep_config,
+                        n_cores,
+                        remaining_indices=selected_indices,
+                        ignore_convergence=True,
+                        resume_from_checkpoint=True,
+                    )
+                    return
+
             rebuilt_set = getattr(self, '_sweep_rebuilt_scenarios', set())
             if rebuilt_set:
                 completed_indices = {
@@ -1077,10 +1238,18 @@ class SweepMixin:
                     n_cores = getattr(self.parallel_sweep_worker, 'n_cores', None)
                 if not n_cores:
                     n_cores = max(1, (os.cpu_count() or 16) // 2)
+                selected_indices = self._prompt_resume_scenarios(total_scenarios, n_cores)
+                if not selected_indices:
+                    return
                 self._sweep_ignore_convergence = True
                 self._sweep_completed = False
-                self.sweep_results = []
-                self._start_parallel_sweep(self.sweep_config, n_cores, remaining_indices=None, ignore_convergence=True)
+                self._start_parallel_sweep(
+                    self.sweep_config,
+                    n_cores,
+                    remaining_indices=selected_indices,
+                    ignore_convergence=True,
+                    resume_from_checkpoint=True,
+                )
                 return
 
             import os
@@ -1210,6 +1379,7 @@ class SweepMixin:
         self._sweep_stopped = False
         self._sweep_completed = False
         self._sweep_ignore_convergence = False
+        self._cleanup_sweep_checkpoint_dir()
 
         self.sweep_config = config
         self.sweep_results = []
@@ -1339,7 +1509,7 @@ class SweepMixin:
             self.btn_toggle.setText("PAUSE BEAM")
         self._update_sweep_action_button_state()
 
-    def _start_parallel_sweep(self, config, n_cores, remaining_indices=None, ignore_convergence=False):
+    def _start_parallel_sweep(self, config, n_cores, remaining_indices=None, ignore_convergence=False, resume_from_checkpoint=False):
         """Launch parallel multi-core sweep using ProcessPoolExecutor and top-bar scenario selector."""
         self.is_sweep_active = True
         self.sweep_mode_armed = False
@@ -1437,6 +1607,7 @@ class SweepMixin:
 
         track_ptcls = bool(self.chk_track_ptcls.isChecked()) if hasattr(self, 'chk_track_ptcls') and self.chk_track_ptcls is not None else False
         custom_params_map = copy.deepcopy(getattr(self, '_sweep_scenario_custom_params', {}))
+        checkpoint_files = self._get_sweep_checkpoint_files(total_scenarios)
         self.parallel_sweep_worker = ParallelSweepWorker(
             config,
             base_params,
@@ -1449,6 +1620,8 @@ class SweepMixin:
             track_particles=track_ptcls,
             custom_params_map=custom_params_map,
             ignore_convergence=ignore_convergence,
+            checkpoint_files=checkpoint_files,
+            resume_from_checkpoint=resume_from_checkpoint,
         )
 
         self.parallel_sweep_worker.progress_updated.connect(self._on_parallel_progress_updated)
@@ -4235,6 +4408,7 @@ class SweepMixin:
         self._single_scenario_beam_active = False
         self._sweep_completed = False
         self._sweep_ignore_convergence = False
+        self._cleanup_sweep_checkpoint_dir()
         self._sweep_domain_built = False
         self.sim_isRunning = False
         self.sweep_config = None
