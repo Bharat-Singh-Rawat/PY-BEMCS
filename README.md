@@ -386,7 +386,7 @@ PY-BEMCS is **free for academic and other non-commercial use** under the **PolyF
 
 Documentation, figures and animations are licensed under **CC BY-NC 4.0** ([`LICENSE-DOCS.md`](LICENSE-DOCS.md)).
 
-Copyright © 2026 Bharat Singh Rawat and Nicola Magrin. Releases up to BEMCS-3D v2.0.1 / PY-BEMCS v2.1.1 were published under CC BY-NC 4.0.
+Copyright © 2026 Bharat Singh Rawat. Releases up to BEMCS-3D v2.0.1 / PY-BEMCS v2.1.1 were published under CC BY-NC 4.0.
 
 [![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/License-PolyForm%20Noncommercial%201.0.0-blue.svg)](LICENSE)
 [![Docs: CC BY-NC 4.0](https://img.shields.io/badge/Docs-CC%20BY--NC%204.0-lightgrey.svg)](https://creativecommons.org/licenses/by-nc/4.0/)
