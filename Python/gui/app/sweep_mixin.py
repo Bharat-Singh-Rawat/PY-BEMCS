@@ -3232,10 +3232,12 @@ class SweepMixin:
                 self.lbl_status.setStyleSheet("")
 
     def _on_parallel_scenario_completed(self, result_row, completed, total):
-        self.sweep_results = [
-            r for r in getattr(self, 'sweep_results', [])
-            if not (isinstance(r, dict) and r.get("scenario_idx") == scenario_idx)
-        ]
+        s_idx = result_row.get("scenario_idx") if isinstance(result_row, dict) else None
+        if s_idx is not None:
+            self.sweep_results = [
+                r for r in getattr(self, 'sweep_results', [])
+                if not (isinstance(r, dict) and r.get("scenario_idx") == s_idx)
+            ]
         self.sweep_results.append(result_row)
         if not hasattr(self, '_sweep_status_dict'):
             self._sweep_status_dict = {}

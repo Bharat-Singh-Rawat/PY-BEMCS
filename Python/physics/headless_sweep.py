@@ -6,6 +6,7 @@ without GUI dependencies, bypassing Python's GIL.
 """
 
 import os
+import sys
 import copy
 import time
 import pickle
@@ -14,6 +15,33 @@ import numpy as np
 from physics.simulator import DigitalTwinSimulator
 from physics.mesh_utils import resolve_swept_upstream_gap
 from diagnostics.metrics import compute_rolling_variation
+
+
+def _is_parent_alive(parent_pid: int) -> bool:
+    """Return False if the parent GUI process has terminated."""
+    if not parent_pid or parent_pid <= 0:
+        return True
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+            STILL_ACTIVE = 259
+            handle = ctypes.windll.kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(parent_pid))
+            if not handle:
+                return False
+            try:
+                exit_code = ctypes.c_ulong()
+                ok = ctypes.windll.kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code))
+                return bool(ok and exit_code.value == STILL_ACTIVE)
+            finally:
+                ctypes.windll.kernel32.CloseHandle(handle)
+        except Exception:
+            return True
+    try:
+        os.kill(parent_pid, 0)
+        return True
+    except OSError:
+        return False
 
 
 def write_scenario_state(state_file: str, data: dict):
@@ -433,8 +461,12 @@ def run_single_sweep_scenario_worker(payload: dict) -> dict:
     if state_file:
         write_scenario_state(state_file, init_state)
 
+    parent_pid = os.getppid()
+
     while True:
         if cancel_file and (scenario_iters % 5 == 0) and os.path.exists(cancel_file):
+            break
+        if scenario_iters % 20 == 0 and not _is_parent_alive(parent_pid):
             break
 
         if pause_file and os.path.exists(pause_file):
