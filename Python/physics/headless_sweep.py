@@ -100,6 +100,7 @@ def _save_sim_checkpoint(checkpoint_file, sim, scenario_iters, first_grid_entry_
         "accum_cex_ppc_map": sim.accum_cex_ppc_map.copy(),
         "current_ppc_map": sim.current_ppc_map.copy(),
         "current_cex_ppc_map": sim.current_cex_ppc_map.copy(),
+        "current_prim_ppc_map": sim.current_prim_ppc_map.copy(),
         "ppc_steps_count": int(getattr(sim, 'ppc_steps_count', 0)),
         "num_p": num_p,
         "p_x": sim.p_x[:num_p].copy(),
@@ -116,6 +117,11 @@ def _save_sim_checkpoint(checkpoint_file, sim, scenario_iters, first_grid_entry_
         "e_vz": sim.e_vz[:num_e].copy(),
         "scalars": {
             "iteration": int(getattr(sim, 'iteration', 0)),
+            "macro_weight": float(getattr(sim, 'macro_weight', 3e5)),
+            "dt": float(getattr(sim, 'dt', 5e-10)),
+            "debye_length_mm": float(getattr(sim, 'debye_length_mm', 0.05)),
+            "n0_plasma": float(getattr(sim, 'n0_plasma', 1e17)),
+            "Te_up": float(getattr(sim, 'Te_up', 3.0)),
             "injected_ions": float(getattr(sim, 'injected_ions', 0.0)),
             "transmitted_ions": float(getattr(sim, 'transmitted_ions', 0.0)),
             "entered_optics": float(getattr(sim, 'entered_optics', 0.0)),
@@ -123,10 +129,21 @@ def _save_sim_checkpoint(checkpoint_file, sim, scenario_iters, first_grid_entry_
             "exit_ion_current_avg": float(getattr(sim, 'exit_ion_current_avg', 0.0)),
             "exit_ion_current_step": float(getattr(sim, 'exit_ion_current_step', 0.0)),
             "min_pot": float(getattr(sim, 'min_pot', 0.0)),
+            "saddle_point_potential": float(getattr(sim, 'saddle_point_potential', getattr(sim, 'min_pot', 0.0))),
             "current_div": float(getattr(sim, 'current_div', np.nan)),
             "current_div_mid": float(getattr(sim, 'current_div_mid', np.nan)),
+            "last_n_sub_e": int(getattr(sim, 'last_n_sub_e', 1)),
+            "last_n_sub_ion": int(getattr(sim, 'last_n_sub_ion', 1)),
+            "transmitted_ions_step": float(getattr(sim, 'transmitted_ions_step', 0.0)),
+            "entered_optics_step": float(getattr(sim, 'entered_optics_step', 0.0)),
+            "injected_ions_step": float(getattr(sim, 'injected_ions_step', 0.0)),
+            "total_active_cells": int(getattr(sim, 'total_active_cells', 0)),
+            "low_ppc_cells": int(getattr(sim, 'low_ppc_cells', 0)),
+            "_last_neut_injected": int(getattr(sim, '_last_neut_injected', 0)),
+            "_last_injection_area": float(getattr(sim, '_last_injection_area', 0.0)),
             "_has_stability_remeshed": bool(getattr(sim, '_has_stability_remeshed', False)),
             "_stability_remesh_iter": getattr(sim, '_stability_remesh_iter', None),
+            "_plume_remesh_deferred": bool(getattr(sim, '_plume_remesh_deferred', False)),
             "_current_plume_factor": float(getattr(sim, '_current_plume_factor', 4.0)),
             "_last_remesh_plume_factor": getattr(sim, '_last_remesh_plume_factor', None),
             "_poisson_nr_streak": int(getattr(sim, '_poisson_nr_streak', 0)),
@@ -232,6 +249,8 @@ def _restore_sim_checkpoint(checkpoint_file, sim):
     sim.accum_cex_ppc_map = ckpt["accum_cex_ppc_map"].copy()
     sim.current_ppc_map = ckpt["current_ppc_map"].copy()
     sim.current_cex_ppc_map = ckpt["current_cex_ppc_map"].copy()
+    if ckpt.get("current_prim_ppc_map") is not None:
+        sim.current_prim_ppc_map = ckpt["current_prim_ppc_map"].copy()
     sim.ppc_steps_count = int(ckpt.get("ppc_steps_count", 0))
 
     num_p = int(ckpt["num_p"])

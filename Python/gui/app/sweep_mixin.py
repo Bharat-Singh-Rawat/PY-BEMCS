@@ -965,6 +965,7 @@ class SweepMixin:
         self._single_scenario_beam_active = False
         self._sweep_completed = False
         self._sweep_ignore_convergence = False
+        self._sweep_resumed_scenarios = set()
         self._cleanup_sweep_checkpoint_dir()
 
         self.build_domain(force=True, _from_sweep_all=True)
@@ -1379,6 +1380,7 @@ class SweepMixin:
         self._sweep_stopped = False
         self._sweep_completed = False
         self._sweep_ignore_convergence = False
+        self._sweep_resumed_scenarios = set()
         self._cleanup_sweep_checkpoint_dir()
 
         self.sweep_config = config
@@ -1525,6 +1527,7 @@ class SweepMixin:
         self._sweep_stopped = False
         self._sweep_completed = False
         self._sweep_ignore_convergence = bool(ignore_convergence)
+        self._sweep_resumed_scenarios = set(remaining_indices) if (resume_from_checkpoint and remaining_indices) else set()
         if not hasattr(self, '_sweep_status_dict'):
             self._sweep_status_dict = {}
 
@@ -1872,7 +1875,23 @@ class SweepMixin:
                 status = info.get("status", "queued")
                 scen_iter = info.get("iter", 0)
 
-                if scen_num in completed_map:
+                is_active_parallel_target = (
+                    is_parallel
+                    and (
+                        self.parallel_sweep_worker.remaining_indices is None
+                        or scen_num in self.parallel_sweep_worker.remaining_indices
+                    )
+                )
+                is_resumed_scen = (
+                    scen_num in getattr(self, '_sweep_resumed_scenarios', set())
+                    or (
+                        not is_parallel
+                        and getattr(self, '_sweep_ignore_convergence', False)
+                        and idx == getattr(self, 'sweep_current_idx', 0)
+                    )
+                )
+
+                if scen_num in completed_map and not (is_active_parallel_target and is_resumed_scen):
                     status = "done"
                     ex_row = completed_map[scen_num]
                     scen_iter = ex_row.get("steady_iterations", ex_row.get("iter", scen_iter))
@@ -1881,7 +1900,7 @@ class SweepMixin:
                 elif is_parallel:
                     if self.parallel_sweep_worker.is_scenario_paused(scen_num):
                         status = "paused"
-                    elif status == "paused":
+                    elif status == "paused" or (is_resumed_scen and status == "done"):
                         status = "running"
                 elif status not in ("done", "stopped"):
                     cur_seq_idx = getattr(self, 'sweep_current_idx', 0)
@@ -1916,9 +1935,9 @@ class SweepMixin:
                 )
 
                 if status == "running":
-                    tag = f"[▶ Running - {scen_iter} iters]"
+                    tag = f"[🔄 Resumed - {scen_iter} iters]" if is_resumed_scen else f"[▶ Running - {scen_iter} iters]"
                 elif status == "paused":
-                    tag = f"[⏸ Paused - {scen_iter} iters]"
+                    tag = f"[⏸ Paused (Resumed) - {scen_iter} iters]" if is_resumed_scen else f"[⏸ Paused - {scen_iter} iters]"
                 elif status == "done":
                     tag = f"[✔ Done - {scen_iter} iters{comp_tag}]"
                 elif status == "stopped":
@@ -1926,7 +1945,7 @@ class SweepMixin:
                 elif is_held_advisory or status == "action_required":
                     tag = "[⚠️ Action Required - Plume Advisory]"
                 else:
-                    tag = "[⏳ Queued]"
+                    tag = "[🔄 Resumed (Queued)]" if is_resumed_scen else "[⏳ Queued]"
 
                 item_text = f"Scenario {scen_num}: {param_id} = {val_str}{unit_str}  {tag}"
 
@@ -4408,6 +4427,7 @@ class SweepMixin:
         self._single_scenario_beam_active = False
         self._sweep_completed = False
         self._sweep_ignore_convergence = False
+        self._sweep_resumed_scenarios = set()
         self._cleanup_sweep_checkpoint_dir()
         self._sweep_domain_built = False
         self.sim_isRunning = False
