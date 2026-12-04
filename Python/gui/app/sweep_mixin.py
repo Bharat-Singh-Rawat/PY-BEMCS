@@ -742,10 +742,6 @@ class SweepMixin:
             btn_bsd.setVisible(True)
             if is_parallel_running or is_sequential_running:
                 btn_bsd.setEnabled(False)
-            elif getattr(self, '_sweep_stopped', False):
-                btn_bsd.setEnabled(True)
-            elif getattr(self, '_sweep_domain_built', False):
-                btn_bsd.setEnabled(False)
             else:
                 btn_bsd.setEnabled(True)
 
@@ -973,7 +969,7 @@ class SweepMixin:
         self._sweep_domain_built = True
 
         if hasattr(self, 'btn_build_sweep_domain') and self.btn_build_sweep_domain is not None:
-            self.btn_build_sweep_domain.setEnabled(False)
+            self.btn_build_sweep_domain.setEnabled(True)
         if hasattr(self, '_update_sweep_scenario_combo_items'):
             self._update_sweep_scenario_combo_items()
         if hasattr(self, 'lbl_status'):
@@ -987,6 +983,22 @@ class SweepMixin:
         if not hasattr(self, 'sim') or not hasattr(self.sim, 'Ex') or self.sim.Ex is None or not np.any(self.sim.Ex):
             return False
         return True
+
+    def _have_sweep_params_changed(self):
+        """Return True if GUI parameters changed since build_sweep_domain() was last run."""
+        base = getattr(self, '_sweep_base_params', None)
+        if not isinstance(base, dict) or not hasattr(self, 'get_params'):
+            return False
+        try:
+            cur = self.get_params()
+        except Exception:
+            return False
+        ignore_keys = {"sim_mode", "track_particles", "scatter_limit"}
+        keys = (set(base.keys()) | set(cur.keys())) - ignore_keys
+        for k in keys:
+            if base.get(k) != cur.get(k):
+                return True
+        return False
 
     def on_sweep_action_clicked(self):
         """Handler for top-bar sweep action button (Start Sweep / Pause Sweep / Resume Sweep)."""
@@ -1008,6 +1020,23 @@ class SweepMixin:
             if err:
                 self._warn_sweep_grid_discrepancy(err)
                 return
+            if self._have_sweep_params_changed() and not (os.environ.get("QT_QPA_PLATFORM") == "offscreen" or os.environ.get("PYTEST_CURRENT_TEST")):
+                msg = QMessageBox(self)
+                msg.setWindowTitle("Parameters Changed")
+                msg.setIcon(QMessageBox.Question)
+                msg.setText("Some parameters have changed since the sweep domain was built.\nWould you like to build the domain or start the sweep?")
+                btn_build = msg.addButton("Build Domain", QMessageBox.ActionRole)
+                btn_start = msg.addButton("Start Sweep", QMessageBox.AcceptRole)
+                btn_cancel = msg.addButton("Cancel", QMessageBox.RejectRole)
+                msg.setDefaultButton(btn_build)
+                msg.setEscapeButton(btn_cancel)
+                msg.exec_()
+                clicked = msg.clickedButton()
+                if clicked == btn_cancel or clicked is None:
+                    return
+                if clicked == btn_build:
+                    self.build_sweep_domain(force=True)
+                    return
             self.start_sweep(self.sweep_config)
             self._update_sweep_action_button_state()
             return
@@ -2440,20 +2469,20 @@ class SweepMixin:
             e_prim_eV = np.empty(0, dtype=np.float32)
             e_cex_eV = np.empty(0, dtype=np.float32)
         elif scatter_lim > 0:
-            import math
+            from physics.headless_sweep import sample_indices_spatially_uniform
             if prim_xy is not None and len(prim_xy) > scatter_lim:
-                stride = max(1, math.ceil(len(prim_xy) / scatter_lim))
-                prim_xy = prim_xy[::stride][:scatter_lim]
-                if e_prim_eV is not None and len(e_prim_eV) > stride * (len(prim_xy) - 1):
-                    e_prim_eV = e_prim_eV[::stride][:scatter_lim]
+                idx_p = sample_indices_spatially_uniform(prim_xy[:, 0], int(scatter_lim))
+                prim_xy = prim_xy[idx_p]
+                if e_prim_eV is not None and len(e_prim_eV) > np.max(idx_p):
+                    e_prim_eV = e_prim_eV[idx_p]
             if cex_xy is not None and len(cex_xy) > scatter_lim:
-                stride = max(1, math.ceil(len(cex_xy) / scatter_lim))
-                cex_xy = cex_xy[::stride][:scatter_lim]
-                if e_cex_eV is not None and len(e_cex_eV) > stride * (len(cex_xy) - 1):
-                    e_cex_eV = e_cex_eV[::stride][:scatter_lim]
+                idx_c = sample_indices_spatially_uniform(cex_xy[:, 0], int(scatter_lim))
+                cex_xy = cex_xy[idx_c]
+                if e_cex_eV is not None and len(e_cex_eV) > np.max(idx_c):
+                    e_cex_eV = e_cex_eV[idx_c]
             if elec_xy is not None and len(elec_xy) > scatter_lim:
-                stride = max(1, math.ceil(len(elec_xy) / scatter_lim))
-                elec_xy = elec_xy[::stride][:scatter_lim]
+                idx_e = sample_indices_spatially_uniform(elec_xy[:, 0], int(scatter_lim))
+                elec_xy = elec_xy[idx_e]
 
         energy_min = float('inf')
         energy_max = float('-inf')
@@ -4315,6 +4344,12 @@ class SweepMixin:
             return
 
         if choice == "yes":
+            if hasattr(self, 'parallel_sweep_worker') and self.parallel_sweep_worker is not None and self.parallel_sweep_worker.isRunning():
+                try:
+                    self.parallel_sweep_worker.pause_all_scenarios()
+                    time.sleep(0.25)
+                except Exception:
+                    pass
             self._compile_and_show_interim_sweep_results()
 
         self._teardown_sweep_and_return_to_normal()
@@ -4388,6 +4423,27 @@ class SweepMixin:
                 for g_idx, (tk, tc) in enumerate(zip(t_grids_k_info, t_grids_c_info), start=1):
                     grid_temps_info[f"grid_{g_idx}_temp_K"] = tk
                     grid_temps_info[f"grid_{g_idx}_temp_C"] = tc
+                i_exit_val = float(info.get("exit_ion_current_A", 0.0))
+                p_eff_val = info.get("perveance_effective")
+                p_max_val = info.get("perveance_max")
+                p_frac_val = info.get("perveance_fraction")
+                if p_eff_val is None or p_max_val is None or p_frac_val is None or (float(p_frac_val) == 0.0 and i_exit_val > 0.0):
+                    try:
+                        from physics.headless_sweep import compute_perveance_metrics_static, apply_sweep_param_to_dict
+                        base_p = getattr(self, '_sweep_base_params', None) or (self.get_params() if hasattr(self, 'get_params') else {})
+                        scen_p = apply_sweep_param_to_dict(base_p, param_id, float(info.get("parameter_value", val)), sweep_config=cfg)
+                        p_eff_val, p_max_val, p_frac_val = compute_perveance_metrics_static(
+                            grids=scen_p.get("grids", []),
+                            i_exit=i_exit_val,
+                            q_ion=getattr(self.sim, 'q_ion', 1.602e-19) if hasattr(self, 'sim') else 1.602e-19,
+                            m_ion=getattr(self.sim, 'm_ion', 131.293 * 1.6605e-27) if hasattr(self, 'sim') else 131.293 * 1.6605e-27,
+                            is_axisymmetric=getattr(self.sim, 'is_axisymmetric', False) if hasattr(self, 'sim') else False,
+                            geometry=getattr(self.sim, 'geometry', 'half_hole') if hasattr(self, 'sim') else 'half_hole',
+                        )
+                    except Exception:
+                        p_eff_val = float(p_eff_val or 0.0)
+                        p_max_val = float(p_max_val or 0.0)
+                        p_frac_val = float(p_frac_val or 0.0)
                 row = {
                     "scenario_idx": scen_num,
                     "param_id": param_id,
@@ -4400,8 +4456,10 @@ class SweepMixin:
                     "saddle_potential_V": float(info.get("min_pot", 0.0)),
                     "divergence_deg": float(info.get("div", 0.0)),
                     "divergence_2nd_plane_deg": float(info.get("div_mid", 0.0)),
-                    "exit_ion_current_A": float(info.get("exit_ion_current_A", 0.0)),
-                    "perveance_fraction": float(info.get("perveance_fraction", 0.0)),
+                    "exit_ion_current_A": i_exit_val,
+                    "perveance_effective": float(p_eff_val),
+                    "perveance_max": float(p_max_val),
+                    "perveance_fraction": float(p_frac_val),
                     "transparency": float(info.get("transparency", 0.0)),
                     "total_energy_J": 0.0,
                     "net_charge_C": 0.0,

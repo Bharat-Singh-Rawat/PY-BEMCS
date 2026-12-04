@@ -313,7 +313,7 @@ def _lower_worker_priority():
 
 
 def write_scenario_meta(state_file: str, state_dict: dict):
-    """Write lightweight telemetry metadata (<500 B) for fast dropdown updates."""
+    """Write lightweight telemetry metadata (<500 B) for fast dropdown & interim results updates."""
     if not state_file or not isinstance(state_dict, dict):
         return
     meta = {
@@ -324,10 +324,15 @@ def write_scenario_meta(state_file: str, state_dict: dict):
         "steady_state_reached": bool(state_dict.get("steady_state_reached", False)),
         "computation_time_s": float(state_dict.get("computation_time_s", 0.0)),
         "t_sim_us": float(state_dict.get("t_sim_us", 0.0)),
+        "min_pot": state_dict.get("min_pot"),
         "div": state_dict.get("div"),
         "div_mid": state_dict.get("div_mid"),
         "exit_ion_current_A": state_dict.get("exit_ion_current_A"),
+        "perveance_effective": state_dict.get("perveance_effective"),
+        "perveance_max": state_dict.get("perveance_max"),
+        "perveance_fraction": state_dict.get("perveance_fraction"),
         "transparency": state_dict.get("transparency"),
+        "T_grids": state_dict.get("T_grids"),
     }
     write_scenario_state(state_file + ".meta", meta)
 
@@ -505,6 +510,57 @@ def compute_perveance_metrics_static(
     return p_eff, p_max, perv_frac
 
 
+def sample_indices_spatially_uniform(x: np.ndarray, limit: int, n_bins: int = 20) -> np.ndarray:
+    """Select up to `limit` particle indices distributed uniformly across axial coordinate `x`."""
+    n = len(x)
+    if limit is None or limit <= 0 or n <= limit:
+        return np.arange(n, dtype=np.intp)
+    x_min = float(np.min(x))
+    x_max = float(np.max(x))
+    if x_max <= x_min + 1e-12:
+        step = max(1, n // limit)
+        return np.arange(0, n, step, dtype=np.intp)[:limit]
+
+    edges = np.linspace(x_min, x_max, n_bins + 1)
+    bin_ids = np.clip(np.searchsorted(edges[1:-1], x, side='right'), 0, n_bins - 1)
+    non_empty = [b for b in (np.flatnonzero(bin_ids == i) for i in range(n_bins)) if len(b) > 0]
+    if not non_empty:
+        step = max(1, n // limit)
+        return np.arange(0, n, step, dtype=np.intp)[:limit]
+
+    selected = []
+    remaining_quota = limit
+    remaining_bins = list(non_empty)
+    while remaining_bins and remaining_quota > 0:
+        per_bin = max(1, remaining_quota // len(remaining_bins))
+        next_bins = []
+        progressed = False
+        for b_idx in remaining_bins:
+            if remaining_quota <= 0:
+                break
+            if len(b_idx) <= per_bin:
+                selected.append(b_idx)
+                remaining_quota -= len(b_idx)
+                progressed = True
+            else:
+                next_bins.append(b_idx)
+        if not progressed:
+            rem_mod = remaining_quota % len(next_bins)
+            for i_b, b_idx in enumerate(next_bins):
+                take = min(per_bin + (1 if i_b < rem_mod else 0), len(b_idx))
+                if take > 0:
+                    pick = np.linspace(0, len(b_idx) - 1, take, dtype=np.intp)
+                    selected.append(b_idx[pick])
+            break
+        remaining_bins = next_bins
+
+    if not selected:
+        return np.arange(0, n, max(1, n // limit), dtype=np.intp)[:limit]
+    out = np.concatenate(selected)
+    out.sort()
+    return out[:limit]
+
+
 def extract_display_particles(sim, scatter_limit=1000, return_electron_energy=False):
     """
     Extract particle coordinates and energy arrays for GUI visualization.
@@ -543,8 +599,7 @@ def extract_display_particles(sim, scatter_limit=1000, return_electron_energy=Fa
             px, py = p_x_raw, p_y_raw
             pvx, pvy, pvz = p_vx_raw, p_vy_raw, p_vz_raw
         else:
-            ion_idx = np.random.choice(num_p, scatter_limit, replace=False)
-            ion_idx.sort()
+            ion_idx = sample_indices_spatially_uniform(p_x_raw, int(scatter_limit))
             p_isCEX = p_isCEX_raw[ion_idx]
             px, py = p_x_raw[ion_idx], p_y_raw[ion_idx]
             pvx = p_vx_raw[ion_idx]
@@ -575,8 +630,7 @@ def extract_display_particles(sim, scatter_limit=1000, return_electron_energy=Fa
             ex, ey = e_x_raw, e_y_raw
             evx, evy, evz = e_vx_raw, e_vy_raw, e_vz_raw
         else:
-            e_idx = np.random.choice(num_e, scatter_limit, replace=False)
-            e_idx.sort()
+            e_idx = sample_indices_spatially_uniform(e_x_raw, int(scatter_limit))
             ex, ey = e_x_raw[e_idx], e_y_raw[e_idx]
             evx, evy, evz = e_vx_raw[e_idx], e_vy_raw[e_idx], e_vz_raw[e_idx]
         elec_xy = np.column_stack((ex, ey)).astype(np.float32)
@@ -899,11 +953,12 @@ def run_single_sweep_scenario_worker(payload: dict) -> dict:
         low_ppc_c = int(getattr(sim, 'low_ppc_cells', 0))
         t_grids_c = getattr(sim, 'T_grids', [])
 
+        from physics.step.probes import append_despiked_potential
         iter_hist.append(scenario_iters)
         time_hist.append(t_sim_s)
         div_hist.append(div_c)
         div_mid_hist.append(div_m)
-        ebs_hist.append(min_pot_c)
+        append_despiked_potential(ebs_hist, min_pot_c)
         trans_hist.append(trans_c)
         ion_current_hist.append(i_inst_c)
         ion_current_avg_hist.append(i_avg_c)
@@ -967,6 +1022,14 @@ def run_single_sweep_scenario_worker(payload: dict) -> dict:
 
             t_us = t_sim_s * 1e6
             cur_comp_time = prev_comp_time_s + scenario_timer.get_duration()
+            p_eff_c, p_max_c, perv_frac_c = compute_perveance_metrics_static(
+                grids=scenario_params.get("grids", []),
+                i_exit=i_step_c,
+                q_ion=getattr(sim, 'q_ion', 1.602e-19),
+                m_ion=getattr(sim, 'm_ion', 131.293 * 1.6605e-27),
+                is_axisymmetric=getattr(sim, 'is_axisymmetric', False),
+                geometry=getattr(sim, 'geometry', 'half_hole'),
+            )
 
             if not is_active_view and state_file and status_dict is None:
                 # Non-viewed scenarios only emit lightweight telemetry (<500 B) during live runs
@@ -978,20 +1041,35 @@ def run_single_sweep_scenario_worker(payload: dict) -> dict:
                     "steady_state_reached": False,
                     "computation_time_s": float(cur_comp_time),
                     "t_sim_us": float(t_us),
+                    "min_pot": float(min_pot_c),
                     "div": last_valid_div,
                     "div_mid": last_valid_div_mid,
                     "exit_ion_current_A": i_step_c,
+                    "perveance_effective": float(p_eff_c),
+                    "perveance_max": float(p_max_c),
+                    "perveance_fraction": float(perv_frac_c),
                     "transparency": trans_c,
+                    "T_grids": [float(t) for t in t_grids_c],
                 })
             else:
-                # Subsample particles for live GUI transfer so state_file stays compact at high density
-                disp_prim_xy = prim_xy[:gui_scatter_limit] if len(prim_xy) > gui_scatter_limit else prim_xy
-                disp_e_prim = e_prim[:gui_scatter_limit] if len(e_prim) > gui_scatter_limit else e_prim
-                disp_cex_xy = cex_xy[:gui_scatter_limit] if len(cex_xy) > gui_scatter_limit else cex_xy
-                disp_e_cex = e_cex[:gui_scatter_limit] if len(e_cex) > gui_scatter_limit else e_cex
-                disp_elec_xy = elec_xy[:gui_scatter_limit] if len(elec_xy) > gui_scatter_limit else elec_xy
+                # Subsample particles spatially uniformly for live GUI transfer
                 raw_e_elec = locals().get('e_elec', np.empty(0, dtype=np.float32))
-                disp_e_elec = raw_e_elec[:gui_scatter_limit] if len(raw_e_elec) > gui_scatter_limit else raw_e_elec
+                if len(prim_xy) > gui_scatter_limit:
+                    p_sel = sample_indices_spatially_uniform(prim_xy[:, 0], gui_scatter_limit)
+                    disp_prim_xy, disp_e_prim = prim_xy[p_sel], e_prim[p_sel]
+                else:
+                    disp_prim_xy, disp_e_prim = prim_xy, e_prim
+                if len(cex_xy) > gui_scatter_limit:
+                    c_sel = sample_indices_spatially_uniform(cex_xy[:, 0], gui_scatter_limit)
+                    disp_cex_xy, disp_e_cex = cex_xy[c_sel], e_cex[c_sel]
+                else:
+                    disp_cex_xy, disp_e_cex = cex_xy, e_cex
+                if len(elec_xy) > gui_scatter_limit:
+                    e_sel = sample_indices_spatially_uniform(elec_xy[:, 0], gui_scatter_limit)
+                    disp_elec_xy = elec_xy[e_sel]
+                    disp_e_elec = raw_e_elec[e_sel] if len(raw_e_elec) == len(elec_xy) else raw_e_elec[:gui_scatter_limit]
+                else:
+                    disp_elec_xy, disp_e_elec = elec_xy, raw_e_elec
 
                 run_state = {
                     "status": "running",
@@ -1001,9 +1079,13 @@ def run_single_sweep_scenario_worker(payload: dict) -> dict:
                     "steady_state_reached": False,
                     "computation_time_s": float(cur_comp_time),
                     "t_sim_us": float(t_us),
+                    "min_pot": float(min_pot_c),
                     "div": last_valid_div,
                     "div_mid": last_valid_div_mid,
                     "exit_ion_current_A": i_step_c,
+                    "perveance_effective": float(p_eff_c),
+                    "perveance_max": float(p_max_c),
+                    "perveance_fraction": float(perv_frac_c),
                     "transparency": trans_c,
                     "prim_xy": disp_prim_xy,
                     "e_prim_eV": disp_e_prim,

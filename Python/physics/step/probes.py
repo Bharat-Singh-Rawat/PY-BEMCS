@@ -48,13 +48,34 @@ def compute_centerline_saddle_potential(sim, grids=None) -> float:
     return compute_centerline_saddle_location_and_potential(sim, grids)[0]
 
 
+def append_despiked_potential(hist: list, val: float, min_jump: float = 30.0, rel_jump: float = 0.25):
+    """Append `val` to potential history and smooth isolated 1-to-2-step numerical spikes."""
+    hist.append(val)
+    if not np.isfinite(val):
+        return
+    n = len(hist)
+    for k in (1, 2):
+        if n >= k + 2:
+            left = hist[n - k - 2]
+            if not np.isfinite(left):
+                continue
+            thresh = max(min_jump, rel_jump * max(abs(left), abs(val), 1.0))
+            if abs(val - left) <= 0.5 * thresh:
+                mid_vals = hist[n - k - 1: n - 1]
+                if all(np.isfinite(m) and abs(m - left) > thresh and abs(m - val) > thresh for m in mid_vals):
+                    for j in range(k):
+                        frac = (j + 1) / (k + 1)
+                        hist[n - k - 1 + j] = left + frac * (val - left)
+                    break
+
+
 def step_midhole_probe(sim, ctx: StepContext):
     """Evaluate centerline saddle-point potential along the first aperture centerline."""
     min_pot = compute_centerline_saddle_potential(sim, ctx.grids)
     sim.min_pot = min_pot
     sim.saddle_point_potential = min_pot
     if hasattr(sim, 'potential_history'):
-        sim.potential_history.append(min_pot)
+        append_despiked_potential(sim.potential_history, float(min_pot))
     ctx.min_pot = min_pot
 
 

@@ -484,6 +484,14 @@ class ParallelSweepWorker(QThread):
         res = dict(getattr(self, 'final_status_dict', {}))
         for scen_num, sf in getattr(self, 'state_files', {}).items():
             st = self._read_cached_pickle(sf, self._state_mtimes, self.final_status_dict)
+            meta = self._read_cached_pickle(sf + ".meta", self._meta_mtimes, self._meta_cache)
+            if st is None and meta is not None:
+                st = dict(meta)
+            elif st is not None and meta is not None and meta.get("iter", 0) > st.get("iter", 0):
+                st = dict(st)
+                for mk, mv in meta.items():
+                    if mv is not None:
+                        st[mk] = mv
             if st is not None:
                 self._apply_worker_flags(scen_num, st)
                 res[scen_num] = st

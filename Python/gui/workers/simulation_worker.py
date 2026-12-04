@@ -142,14 +142,14 @@ class SimulationWorker(QThread):
             ions_subsampled = False
             ions_subsample_ratio = 0.0
         elif eff_limit and num_p > eff_limit:
-            stride = max(1, math.ceil(num_p / eff_limit))
-            sl = slice(0, num_p, stride)
-            p_isCEX = self.sim.p_isCEX[sl].copy()
-            p_x  = self.sim.p_x[sl].copy()
-            p_y  = self.sim.p_y[sl].copy()
-            p_vx = self.sim.p_vx[sl].copy()
-            p_vy = self.sim.p_vy[sl].copy()
-            p_vz = self.sim.p_vz[sl].copy()
+            from physics.headless_sweep import sample_indices_spatially_uniform
+            idx = sample_indices_spatially_uniform(self.sim.p_x[:num_p], int(eff_limit))
+            p_isCEX = self.sim.p_isCEX[idx].copy()
+            p_x  = self.sim.p_x[idx].copy()
+            p_y  = self.sim.p_y[idx].copy()
+            p_vx = self.sim.p_vx[idx].copy()
+            p_vy = self.sim.p_vy[idx].copy()
+            p_vz = self.sim.p_vz[idx].copy()
             ions_subsampled = True
             ions_subsample_ratio = num_p / max(1, len(p_x))
         else:
@@ -188,12 +188,12 @@ class SimulationWorker(QThread):
             e_x = e_y = e_vx = e_vy = np.empty(0, dtype=np.float32)
             elec_subsampled = False
         elif eff_limit and num_e > eff_limit:
-            stride_e = max(1, math.ceil(num_e / eff_limit))
-            sl_e = slice(0, num_e, stride_e)
-            e_x  = self.sim.e_x[sl_e].copy()
-            e_y  = self.sim.e_y[sl_e].copy()
-            e_vx = self.sim.e_vx[sl_e].copy()
-            e_vy = self.sim.e_vy[sl_e].copy()
+            from physics.headless_sweep import sample_indices_spatially_uniform
+            idx_e = sample_indices_spatially_uniform(self.sim.e_x[:num_e], int(eff_limit))
+            e_x  = self.sim.e_x[idx_e].copy()
+            e_y  = self.sim.e_y[idx_e].copy()
+            e_vx = self.sim.e_vx[idx_e].copy()
+            e_vy = self.sim.e_vy[idx_e].copy()
             elec_subsampled = True
         else:
             e_x  = self.sim.e_x[:num_e].copy()

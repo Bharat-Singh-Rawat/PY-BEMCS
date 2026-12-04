@@ -405,7 +405,8 @@ class RenderingMixin:
         self.substep_history_iter.append(snap['iteration'])
         self.substep_history_ion.append(snap.get('n_sub_ion', 1))
         self.substep_history_e.append(snap.get('n_sub_e', 1))
-        self.ebs_history.append(min_pot)
+        from physics.step.probes import append_despiked_potential
+        append_despiked_potential(self.ebs_history, float(min_pot))
         self.div_history.append(current_div)
         self.div_mid_history.append(current_div_mid)
         self.time_history.append(t_sim)
