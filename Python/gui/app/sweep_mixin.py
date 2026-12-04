@@ -1191,8 +1191,8 @@ class SweepMixin:
             if not hasattr(self, 'sweep_monitor_timer') or self.sweep_monitor_timer is None:
                 self.sweep_monitor_timer = QTimer(self)
                 self.sweep_monitor_timer.timeout.connect(self._on_sweep_monitor_tick)
-            if not self.sweep_monitor_timer.isActive():
-                self.sweep_monitor_timer.start(150)
+        if not self.sweep_monitor_timer.isActive():
+            self.sweep_monitor_timer.start(250)
 
             val_str = (
                 format_sci_value(selected_val)
@@ -1637,7 +1637,8 @@ class SweepMixin:
         if not hasattr(self, 'sweep_monitor_timer') or self.sweep_monitor_timer is None:
             self.sweep_monitor_timer = QTimer(self)
             self.sweep_monitor_timer.timeout.connect(self._on_sweep_monitor_tick)
-        self.sweep_monitor_timer.start(150)
+        self._last_rendered_sweep_scen_iter = None
+        self.sweep_monitor_timer.start(250)
 
         self.parallel_sweep_worker.start()
         active_view_idx = remaining_indices[0] if remaining_indices else 1
@@ -1649,15 +1650,20 @@ class SweepMixin:
             return
         self._sweep_tick_busy = True
         try:
+            pw = getattr(self, 'parallel_sweep_worker', None)
+            light_dict = None
+            if pw is not None and pw.isRunning() and hasattr(pw, 'get_light_status_dict'):
+                light_dict = pw.get_light_status_dict()
+
             is_min = getattr(self, 'isMinimized', lambda: False)()
             if is_min:
                 now = time.perf_counter()
                 if now - getattr(self, '_last_min_combo_update', 0.0) >= 1.5:
                     self._last_min_combo_update = now
-                    self._update_sweep_scenario_combo_items()
+                    self._update_sweep_scenario_combo_items(light_status_dict=light_dict)
                 return
 
-            self._update_sweep_scenario_combo_items()
+            self._update_sweep_scenario_combo_items(light_status_dict=light_dict)
             if getattr(self, '_sweep_stopped', False):
                 return
             if hasattr(self, 'combo_sweep_scenario') and self.combo_sweep_scenario is not None:
@@ -1665,9 +1671,13 @@ class SweepMixin:
                 if active_idx >= 0:
                     scen_num = active_idx + 1
                     self._update_toggle_btn_for_scenario(scen_num)
-                    pw = getattr(self, 'parallel_sweep_worker', None)
                     if pw is not None and pw.is_scenario_paused(scen_num):
                         return
+                    if light_dict is not None and scen_num in light_dict:
+                        cur_it = light_dict[scen_num].get("iter", -1)
+                        if getattr(self, '_last_rendered_sweep_scen_iter', None) == (scen_num, cur_it):
+                            return
+                        self._last_rendered_sweep_scen_iter = (scen_num, cur_it)
                     self._render_sweep_scenario_snapshot(scen_num)
         finally:
             self._sweep_tick_busy = False
@@ -1835,7 +1845,7 @@ class SweepMixin:
         self._render_sweep_scenario_snapshot(scenario_idx)
         self._update_sweep_scenario_combo_items()
 
-    def _update_sweep_scenario_combo_items(self):
+    def _update_sweep_scenario_combo_items(self, light_status_dict=None):
         """Update top-bar scenario dropdown items with real-time status and iteration count."""
         if not hasattr(self, 'combo_sweep_scenario') or self.sweep_config is None:
             return
@@ -1848,8 +1858,18 @@ class SweepMixin:
         status_dict = {}
         if hasattr(self, '_sweep_status_dict') and self._sweep_status_dict:
             status_dict.update(self._sweep_status_dict)
-        if hasattr(self, 'parallel_sweep_worker') and self.parallel_sweep_worker is not None:
-            worker_dict = self.parallel_sweep_worker.get_status_dict()
+        if light_status_dict is not None:
+            for k, v in light_status_dict.items():
+                if v and (v.get("iter", 0) > 0 or v.get("status") in ("running", "paused", "done")):
+                    status_dict[k] = v
+                elif k not in status_dict:
+                    status_dict[k] = v
+        elif hasattr(self, 'parallel_sweep_worker') and self.parallel_sweep_worker is not None:
+            worker_dict = (
+                self.parallel_sweep_worker.get_light_status_dict()
+                if hasattr(self.parallel_sweep_worker, 'get_light_status_dict')
+                else self.parallel_sweep_worker.get_status_dict()
+            )
             for k, v in worker_dict.items():
                 if v and (v.get("iter", 0) > 0 or v.get("status") in ("running", "paused", "done")):
                     status_dict[k] = v
@@ -2285,8 +2305,14 @@ class SweepMixin:
 
     def _render_sweep_scenario_snapshot(self, scenario_idx):
         """Render the chosen sweep scenario's particle data and physical observables on the canvas."""
-        status_dict = self._get_merged_sweep_status_dict()
-        info = dict(status_dict.get(scenario_idx, {}))
+        pw = getattr(self, 'parallel_sweep_worker', None)
+        if pw is not None and pw.isRunning() and hasattr(pw, 'get_active_scenario_state'):
+            info = dict(pw.get_active_scenario_state(scenario_idx) or {})
+            if not info and hasattr(self, '_sweep_status_dict'):
+                info = dict(self._sweep_status_dict.get(scenario_idx, {}))
+        else:
+            status_dict = self._get_merged_sweep_status_dict()
+            info = dict(status_dict.get(scenario_idx, {}))
 
         # 0. Sync live axes limits, grid electrode boundaries, and potential contour
         d_data = self._get_scenario_domain_data(scenario_idx)
@@ -2889,8 +2915,6 @@ class SweepMixin:
                 self._update_steady_state_window_for_scenario(scenario_idx, info)
             except Exception as exc:
                 print(f"[Steady State Snapshot Update Error] {exc}")
-
-        QApplication.processEvents()
 
     def _update_ppc_window_for_scenario(self, scenario_idx, info):
         """Update PPC Window with instantaneous / accumulated PPC maps from scenario snapshot."""

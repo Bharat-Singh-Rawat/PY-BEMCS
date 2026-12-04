@@ -300,6 +300,38 @@ def _restore_sim_checkpoint(checkpoint_file, sim):
     )
 
 
+def _lower_worker_priority():
+    """Lower worker subprocess priority so the GUI event loop stays responsive."""
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
+            handle = ctypes.windll.kernel32.GetCurrentProcess()
+            ctypes.windll.kernel32.SetPriorityClass(handle, BELOW_NORMAL_PRIORITY_CLASS)
+        except Exception:
+            pass
+
+
+def write_scenario_meta(state_file: str, state_dict: dict):
+    """Write lightweight telemetry metadata (<500 B) for fast dropdown updates."""
+    if not state_file or not isinstance(state_dict, dict):
+        return
+    meta = {
+        "status": state_dict.get("status", "running"),
+        "iter": int(state_dict.get("iter", 0)),
+        "max_iters": state_dict.get("max_iters"),
+        "parameter_value": state_dict.get("parameter_value"),
+        "steady_state_reached": bool(state_dict.get("steady_state_reached", False)),
+        "computation_time_s": float(state_dict.get("computation_time_s", 0.0)),
+        "t_sim_us": float(state_dict.get("t_sim_us", 0.0)),
+        "div": state_dict.get("div"),
+        "div_mid": state_dict.get("div_mid"),
+        "exit_ion_current_A": state_dict.get("exit_ion_current_A"),
+        "transparency": state_dict.get("transparency"),
+    }
+    write_scenario_state(state_file + ".meta", meta)
+
+
 def write_scenario_state(state_file: str, data: dict):
     """Atomically write scenario display snapshot to disk for real-time GUI tracking."""
     if not state_file:
@@ -604,6 +636,7 @@ def run_single_sweep_scenario_worker(payload: dict) -> dict:
         return str(params_dict.get("sim_mode", "Both"))
 
     from physics.active_clock import ActiveDurationTracker, get_active_clock
+    _lower_worker_priority()
     scenario_timer = ActiveDurationTracker(max_gap=None)
     scenario_timer.start()
     t_start = get_active_clock()
@@ -751,6 +784,7 @@ def run_single_sweep_scenario_worker(payload: dict) -> dict:
         status_dict[scenario_idx] = init_state
     if state_file:
         write_scenario_state(state_file, init_state)
+        write_scenario_meta(state_file, init_state)
 
     parent_pid = os.getppid()
 
@@ -800,6 +834,7 @@ def run_single_sweep_scenario_worker(payload: dict) -> dict:
                 status_dict[scenario_idx] = paused_state
             if state_file:
                 write_scenario_state(state_file, paused_state)
+                write_scenario_meta(state_file, paused_state)
 
             while os.path.exists(pause_file):
                 if cancel_file and os.path.exists(cancel_file):
@@ -823,6 +858,7 @@ def run_single_sweep_scenario_worker(payload: dict) -> dict:
                 status_dict[scenario_idx] = resumed_state
             if state_file:
                 write_scenario_state(state_file, resumed_state)
+                write_scenario_meta(state_file, resumed_state)
 
         if scenario_iters % 10 == 0:
             _sync_sim_mode(scenario_params)
@@ -898,13 +934,17 @@ def run_single_sweep_scenario_worker(payload: dict) -> dict:
                 except Exception:
                     is_active_view = False
 
-            if is_active_view or (scenario_iters % 20 == 0 or scenario_iters <= 5):
+            gui_scatter_limit = payload.get("scatter_limit")
+            if gui_scatter_limit is None:
+                gui_scatter_limit = 4000
+            else:
+                gui_scatter_limit = max(500, int(gui_scatter_limit))
+
+            if scenario_iters % 20 == 0 or scenario_iters <= 5:
                 try:
                     prim_xy, e_prim, cex_xy, e_cex, elec_xy, e_elec = extract_display_particles(sim, eff_extract_limit, return_electron_energy=True)
                 except Exception:
                     pass
-
-            if scenario_iters % 20 == 0 or scenario_iters <= 5:
                 has_g_ptcls = (len(prim_xy) > 0) or (len(cex_xy) > 0) or (len(elec_xy) > 0)
                 gif_frame_history.append({
                     'iteration': scenario_iters,
@@ -919,99 +959,129 @@ def run_single_sweep_scenario_worker(payload: dict) -> dict:
                 })
                 if len(gif_frame_history) > 100:
                     gif_frame_history[:] = gif_frame_history[::2]
+            elif is_active_view:
+                try:
+                    prim_xy, e_prim, cex_xy, e_cex, elec_xy, e_elec = extract_display_particles(sim, gui_scatter_limit, return_electron_energy=True)
+                except Exception:
+                    pass
 
             t_us = t_sim_s * 1e6
-            cur_comp_time = scenario_timer.get_duration()
+            cur_comp_time = prev_comp_time_s + scenario_timer.get_duration()
 
-            run_state = {
-                "status": "running",
-                "iter": scenario_iters,
-                "max_iters": max_iters,
-                "parameter_value": parameter_value,
-                "steady_state_reached": False,
-                "computation_time_s": float(cur_comp_time),
-                "t_sim_us": float(t_us),
-                "div": last_valid_div,
-                "div_mid": last_valid_div_mid,
-                "exit_ion_current_A": i_step_c,
-                "transparency": trans_c,
-                "prim_xy": prim_xy,
-                "e_prim_eV": e_prim,
-                "cex_xy": cex_xy,
-                "e_cex_eV": e_cex,
-                "elec_xy": elec_xy,
-                "e_elec_eV": locals().get('e_elec', np.empty(0, dtype=np.float32)),
-                "iter_history": list(iter_hist),
-                "time_history": list(time_hist),
-                "div_history": list(div_hist),
-                "div_mid_history": list(div_mid_hist),
-                "ebs_history": list(ebs_hist),
-                "transparency_history": list(trans_hist),
-                "ion_current_exit_history": list(ion_current_hist),
-                "ion_current_exit_avg_history": list(ion_current_avg_hist),
-                "transmitted_ions_history": list(trans_ions_hist),
-                "active_cells_history": list(active_cells_hist),
-                "low_ppc_cells_history": list(low_ppc_cells_hist),
-                "T_histories": {k: list(v) for k, v in T_hists.items()},
-                "T_grids": [float(t) for t in t_grids_c],
-                "Tmap": sim.Tmap.copy() if getattr(sim, 'Tmap', None) is not None else None,
-                "mask_grids": [m.copy() for m in getattr(sim, 'mask_grids', [])] if getattr(sim, 'mask_grids', None) else [],
-                "isBound": sim.isBound.copy() if getattr(sim, 'isBound', None) is not None else None,
-                "X": sim.X.copy() if getattr(sim, 'X', None) is not None else None,
-                "Y": sim.Y.copy() if getattr(sim, 'Y', None) is not None else None,
-                "x_coords": sim.x_coords.copy() if getattr(sim, 'x_coords', None) is not None else None,
-                "y_coords": sim.y_coords.copy() if getattr(sim, 'y_coords', None) is not None else None,
-                "sim_mode": str(scenario_params.get("sim_mode", "Both")),
-                "energy_history_t": list(getattr(sim, 'energy_history_t', [])),
-                "energy_history_ke_i": list(getattr(sim, 'energy_history_ke_i', [])),
-                "energy_history_ke_e": list(getattr(sim, 'energy_history_ke_e', [])),
-                "energy_history_fe": list(getattr(sim, 'energy_history_fe', [])),
-                "energy_history_tot": list(getattr(sim, 'energy_history_tot', [])),
-                "charge_history_t": list(getattr(sim, 'charge_history_t', [])),
-                "charge_history_q_i": list(getattr(sim, 'charge_history_q_i', [])),
-                "charge_history_q_e": list(getattr(sim, 'charge_history_q_e', [])),
-                "charge_history_q_b": list(getattr(sim, 'charge_history_q_b', [])),
-                "charge_history_q_free": list(getattr(sim, 'charge_history_q_free', [])),
-                "charge_history_q_net": list(getattr(sim, 'charge_history_q_net', [])),
-                "substep_history_iter": list(getattr(sim, 'substep_history_iter', [])),
-                "substep_history_ion": list(getattr(sim, 'substep_history_ion', [])),
-                "substep_history_e": list(getattr(sim, 'substep_history_e', [])),
-                "plume_history_iterations": list(getattr(sim, 'plume_history_iterations', [])),
-                "plume_history_dx": list(getattr(sim, 'plume_history_dx', [])),
-                "plume_dx_history": list(getattr(sim, 'plume_dx_history', [])),
-                "zone_history_dx": {k: list(v) for k, v in getattr(sim, 'zone_history_dx', {}).items()},
-                "zone_configs": getattr(sim, 'zone_configs', None),
-                "Lx": float(getattr(sim, 'Lx', 3.0)),
-                "Ly": float(getattr(sim, 'Ly', 3.0)),
-                "truncate_downstream_plume": bool(scenario_params.get("truncate_downstream_plume", getattr(sim, "truncate_downstream_plume", False))),
-                "nx": int(getattr(sim, 'nx', 0)),
-                "ny": int(getattr(sim, 'ny', 0)),
-                "dx": float(getattr(sim, 'dx', 0.05)),
-                "dy": float(getattr(sim, 'dy', 0.05)),
-                "upstream_gap_mm": float(getattr(sim, 'upstream_gap_mm', 0.0)),
-                "grids": scenario_params.get("grids", []),
-                "current_ppc_map": getattr(sim, 'current_ppc_map', None).copy() if getattr(sim, 'current_ppc_map', None) is not None else None,
-                "accum_ppc_map": getattr(sim, 'accum_ppc_map', None).copy() if getattr(sim, 'accum_ppc_map', None) is not None else None,
-                "current_cex_ppc_map": getattr(sim, 'current_cex_ppc_map', None).copy() if getattr(sim, 'current_cex_ppc_map', None) is not None else None,
-                "accum_cex_ppc_map": getattr(sim, 'accum_cex_ppc_map', None).copy() if getattr(sim, 'accum_cex_ppc_map', None) is not None else None,
-                "cell_vol_2d": getattr(sim, 'cell_vol_2d', None).copy() if getattr(sim, 'cell_vol_2d', None) is not None else None,
-                "n0_plasma": float(getattr(sim, 'n0_plasma', getattr(sim, 'n0', 1e17))),
-                "Te_up": float(getattr(sim, 'Te_up', getattr(sim, 'Te', 3.0))),
-                "ppc_steps_count": int(getattr(sim, 'ppc_steps_count', 0)),
-                "macro_weight": float(getattr(sim, 'macro_weight', 1e8)),
-                "perf_history": list(sim._perf_monitor.history) if getattr(sim, '_perf_monitor', None) and sim._perf_monitor.history else [],
-                "V": sim.V.copy() if hasattr(sim, 'V') and sim.V is not None else None,
-                "damage_map": sim.damage_map.copy() if getattr(sim, 'damage_map', None) is not None else None,
-                "eroded_depth": sim.eroded_depth.copy() if getattr(sim, 'eroded_depth', None) is not None else None,
-                "ion_current_history": list(ion_current_avg_hist if ion_current_avg_hist else ion_current_hist),
-                "gif_frame_history": list(gif_frame_history),
-            }
-            if status_dict is not None and trk_file is None:
-                run_state["tracking_buffer"] = list(tracking_buffer)
-            if status_dict is not None:
-                status_dict[scenario_idx] = run_state
-            if state_file:
-                write_scenario_state(state_file, run_state)
+            if not is_active_view and state_file and status_dict is None:
+                # Non-viewed scenarios only emit lightweight telemetry (<500 B) during live runs
+                write_scenario_meta(state_file, {
+                    "status": "running",
+                    "iter": scenario_iters,
+                    "max_iters": max_iters,
+                    "parameter_value": parameter_value,
+                    "steady_state_reached": False,
+                    "computation_time_s": float(cur_comp_time),
+                    "t_sim_us": float(t_us),
+                    "div": last_valid_div,
+                    "div_mid": last_valid_div_mid,
+                    "exit_ion_current_A": i_step_c,
+                    "transparency": trans_c,
+                })
+            else:
+                # Subsample particles for live GUI transfer so state_file stays compact at high density
+                disp_prim_xy = prim_xy[:gui_scatter_limit] if len(prim_xy) > gui_scatter_limit else prim_xy
+                disp_e_prim = e_prim[:gui_scatter_limit] if len(e_prim) > gui_scatter_limit else e_prim
+                disp_cex_xy = cex_xy[:gui_scatter_limit] if len(cex_xy) > gui_scatter_limit else cex_xy
+                disp_e_cex = e_cex[:gui_scatter_limit] if len(e_cex) > gui_scatter_limit else e_cex
+                disp_elec_xy = elec_xy[:gui_scatter_limit] if len(elec_xy) > gui_scatter_limit else elec_xy
+                raw_e_elec = locals().get('e_elec', np.empty(0, dtype=np.float32))
+                disp_e_elec = raw_e_elec[:gui_scatter_limit] if len(raw_e_elec) > gui_scatter_limit else raw_e_elec
+
+                run_state = {
+                    "status": "running",
+                    "iter": scenario_iters,
+                    "max_iters": max_iters,
+                    "parameter_value": parameter_value,
+                    "steady_state_reached": False,
+                    "computation_time_s": float(cur_comp_time),
+                    "t_sim_us": float(t_us),
+                    "div": last_valid_div,
+                    "div_mid": last_valid_div_mid,
+                    "exit_ion_current_A": i_step_c,
+                    "transparency": trans_c,
+                    "prim_xy": disp_prim_xy,
+                    "e_prim_eV": disp_e_prim,
+                    "cex_xy": disp_cex_xy,
+                    "e_cex_eV": disp_e_cex,
+                    "elec_xy": disp_elec_xy,
+                    "e_elec_eV": disp_e_elec,
+                    "iter_history": list(iter_hist),
+                    "time_history": list(time_hist),
+                    "div_history": list(div_hist),
+                    "div_mid_history": list(div_mid_hist),
+                    "ebs_history": list(ebs_hist),
+                    "transparency_history": list(trans_hist),
+                    "ion_current_exit_history": list(ion_current_hist),
+                    "ion_current_exit_avg_history": list(ion_current_avg_hist),
+                    "transmitted_ions_history": list(trans_ions_hist),
+                    "active_cells_history": list(active_cells_hist),
+                    "low_ppc_cells_history": list(low_ppc_cells_hist),
+                    "T_histories": {k: list(v) for k, v in T_hists.items()},
+                    "T_grids": [float(t) for t in t_grids_c],
+                    "Tmap": sim.Tmap.copy() if getattr(sim, 'Tmap', None) is not None else None,
+                    "mask_grids": [m.copy() for m in getattr(sim, 'mask_grids', [])] if getattr(sim, 'mask_grids', None) else [],
+                    "isBound": sim.isBound.copy() if getattr(sim, 'isBound', None) is not None else None,
+                    "X": sim.X.copy() if getattr(sim, 'X', None) is not None else None,
+                    "Y": sim.Y.copy() if getattr(sim, 'Y', None) is not None else None,
+                    "x_coords": sim.x_coords.copy() if getattr(sim, 'x_coords', None) is not None else None,
+                    "y_coords": sim.y_coords.copy() if getattr(sim, 'y_coords', None) is not None else None,
+                    "sim_mode": str(scenario_params.get("sim_mode", "Both")),
+                    "energy_history_t": list(getattr(sim, 'energy_history_t', [])),
+                    "energy_history_ke_i": list(getattr(sim, 'energy_history_ke_i', [])),
+                    "energy_history_ke_e": list(getattr(sim, 'energy_history_ke_e', [])),
+                    "energy_history_fe": list(getattr(sim, 'energy_history_fe', [])),
+                    "energy_history_tot": list(getattr(sim, 'energy_history_tot', [])),
+                    "charge_history_t": list(getattr(sim, 'charge_history_t', [])),
+                    "charge_history_q_i": list(getattr(sim, 'charge_history_q_i', [])),
+                    "charge_history_q_e": list(getattr(sim, 'charge_history_q_e', [])),
+                    "charge_history_q_b": list(getattr(sim, 'charge_history_q_b', [])),
+                    "charge_history_q_free": list(getattr(sim, 'charge_history_q_free', [])),
+                    "charge_history_q_net": list(getattr(sim, 'charge_history_q_net', [])),
+                    "substep_history_iter": list(getattr(sim, 'substep_history_iter', [])),
+                    "substep_history_ion": list(getattr(sim, 'substep_history_ion', [])),
+                    "substep_history_e": list(getattr(sim, 'substep_history_e', [])),
+                    "plume_history_iterations": list(getattr(sim, 'plume_history_iterations', [])),
+                    "plume_history_dx": list(getattr(sim, 'plume_history_dx', [])),
+                    "plume_dx_history": list(getattr(sim, 'plume_dx_history', [])),
+                    "zone_history_dx": {k: list(v) for k, v in getattr(sim, 'zone_history_dx', {}).items()},
+                    "zone_configs": getattr(sim, 'zone_configs', None),
+                    "Lx": float(getattr(sim, 'Lx', 3.0)),
+                    "Ly": float(getattr(sim, 'Ly', 3.0)),
+                    "truncate_downstream_plume": bool(scenario_params.get("truncate_downstream_plume", getattr(sim, "truncate_downstream_plume", False))),
+                    "nx": int(getattr(sim, 'nx', 0)),
+                    "ny": int(getattr(sim, 'ny', 0)),
+                    "dx": float(getattr(sim, 'dx', 0.05)),
+                    "dy": float(getattr(sim, 'dy', 0.05)),
+                    "upstream_gap_mm": float(getattr(sim, 'upstream_gap_mm', 0.0)),
+                    "grids": scenario_params.get("grids", []),
+                    "current_ppc_map": getattr(sim, 'current_ppc_map', None).copy() if getattr(sim, 'current_ppc_map', None) is not None else None,
+                    "accum_ppc_map": getattr(sim, 'accum_ppc_map', None).copy() if getattr(sim, 'accum_ppc_map', None) is not None else None,
+                    "current_cex_ppc_map": getattr(sim, 'current_cex_ppc_map', None).copy() if getattr(sim, 'current_cex_ppc_map', None) is not None else None,
+                    "accum_cex_ppc_map": getattr(sim, 'accum_cex_ppc_map', None).copy() if getattr(sim, 'accum_cex_ppc_map', None) is not None else None,
+                    "cell_vol_2d": getattr(sim, 'cell_vol_2d', None).copy() if getattr(sim, 'cell_vol_2d', None) is not None else None,
+                    "n0_plasma": float(getattr(sim, 'n0_plasma', getattr(sim, 'n0', 1e17))),
+                    "Te_up": float(getattr(sim, 'Te_up', getattr(sim, 'Te', 3.0))),
+                    "ppc_steps_count": int(getattr(sim, 'ppc_steps_count', 0)),
+                    "macro_weight": float(getattr(sim, 'macro_weight', 1e8)),
+                    "perf_history": list(sim._perf_monitor.history) if getattr(sim, '_perf_monitor', None) and sim._perf_monitor.history else [],
+                    "V": sim.V.copy() if hasattr(sim, 'V') and sim.V is not None else None,
+                    "damage_map": sim.damage_map.copy() if getattr(sim, 'damage_map', None) is not None else None,
+                    "eroded_depth": sim.eroded_depth.copy() if getattr(sim, 'eroded_depth', None) is not None else None,
+                    "ion_current_history": list(ion_current_avg_hist if ion_current_avg_hist else ion_current_hist),
+                }
+                if status_dict is not None and trk_file is None:
+                    run_state["tracking_buffer"] = list(tracking_buffer)
+                if status_dict is not None:
+                    status_dict[scenario_idx] = run_state
+                if state_file:
+                    write_scenario_state(state_file, run_state)
+                    write_scenario_meta(state_file, run_state)
 
         if not ignore_convergence and scenario_iters >= max_iters:
             max_hit = True
@@ -1285,5 +1355,6 @@ def run_single_sweep_scenario_worker(payload: dict) -> dict:
         status_dict[scenario_idx] = done_state
     if state_file:
         write_scenario_state(state_file, done_state)
+        write_scenario_meta(state_file, done_state)
 
     return res_row

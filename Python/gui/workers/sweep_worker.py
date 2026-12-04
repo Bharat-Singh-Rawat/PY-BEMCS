@@ -83,6 +83,9 @@ class ParallelSweepWorker(QThread):
         self.n_cores = int(n_cores) if n_cores and n_cores > 0 else max(1, total_cpus // 2)
         self.total_computation_time_s = 0.0
         self._canceled = False
+        self._state_mtimes = {}
+        self._meta_mtimes = {}
+        self._meta_cache = {}
         self._executor = None
         worker_token = f"{os.getpid()}_{id(self)}"
         self.cancel_file = os.path.join(tempfile.gettempdir(), f"pybemcs_sweep_{worker_token}.cancel")
@@ -413,22 +416,76 @@ class ParallelSweepWorker(QThread):
                     self.final_tracking_buffers[scen_num] = buf
         return dict(self.final_tracking_buffers)
 
+    def _read_cached_pickle(self, path, mtime_map, cache_map):
+        """Read pickle file only if its modification timestamp changed since last read."""
+        if not path or not os.path.exists(path):
+            return None
+        try:
+            mtime = os.stat(path).st_mtime_ns
+        except OSError:
+            return cache_map.get(path)
+        if mtime_map.get(path) == mtime and path in cache_map:
+            return cache_map[path]
+        data = read_scenario_state(path)
+        if data is not None:
+            mtime_map[path] = mtime
+            cache_map[path] = data
+        return data
+
+    def _apply_worker_flags(self, scen_num, st):
+        if st is None:
+            return None
+        paused_set = getattr(self, '_paused_scenarios', set())
+        held_set = getattr(self, 'held_scenarios', set())
+        if st.get("status") != "done":
+            if scen_num in held_set:
+                st["status"] = "action_required"
+                st["held"] = True
+            elif scen_num in paused_set:
+                st["status"] = "paused"
+            elif st.get("status") == "paused" and not self.is_scenario_paused(scen_num):
+                st["status"] = "running"
+        return st
+
+    def get_light_status_dict(self):
+        """Fast lightweight status dictionary (<500 B per scenario) for dropdown updates."""
+        res = {}
+        for k, v in getattr(self, 'final_status_dict', {}).items():
+            if isinstance(v, dict):
+                res[k] = {
+                    "status": v.get("status", "queued"),
+                    "iter": v.get("iter", 0),
+                    "computation_time_s": v.get("computation_time_s", 0.0),
+                    "held": v.get("held", False),
+                }
+        for scen_num, sf in getattr(self, 'state_files', {}).items():
+            st = self._read_cached_pickle(sf + ".meta", self._meta_mtimes, self._meta_cache)
+            if st is None:
+                st = self._read_cached_pickle(sf, self._state_mtimes, self.final_status_dict)
+            if st is not None:
+                st_copy = dict(st)
+                self._apply_worker_flags(scen_num, st_copy)
+                res[scen_num] = st_copy
+        return res
+
+    def get_active_scenario_state(self, scen_num):
+        """Read full snapshot state only for the single scenario currently viewed in the GUI."""
+        sf = getattr(self, 'state_files', {}).get(scen_num)
+        st = self._read_cached_pickle(sf, self._state_mtimes, self.final_status_dict)
+        if st is None:
+            st = self.final_status_dict.get(scen_num)
+        if st is not None:
+            self._apply_worker_flags(scen_num, st)
+            self.final_status_dict[scen_num] = st
+        return st
+
     def get_status_dict(self):
         """Thread-safe snapshot dictionary of all scenario execution states."""
         res = dict(getattr(self, 'final_status_dict', {}))
-        paused_set = getattr(self, '_paused_scenarios', set())
-        held_set = getattr(self, 'held_scenarios', set())
         for scen_num, sf in getattr(self, 'state_files', {}).items():
-            st = read_scenario_state(sf)
+            st = self._read_cached_pickle(sf, self._state_mtimes, self.final_status_dict)
             if st is not None:
-                if st.get("status") != "done":
-                    if scen_num in held_set:
-                        st["status"] = "action_required"
-                        st["held"] = True
-                    elif scen_num in paused_set:
-                        st["status"] = "paused"
-                    elif st.get("status") == "paused" and not self.is_scenario_paused(scen_num):
-                        st["status"] = "running"
+                self._apply_worker_flags(scen_num, st)
                 res[scen_num] = st
                 self.final_status_dict[scen_num] = st
         return res
@@ -441,11 +498,12 @@ class ParallelSweepWorker(QThread):
             except Exception:
                 pass
         for sf in getattr(self, 'state_files', {}).values():
-            try:
-                if os.path.exists(sf):
-                    os.remove(sf)
-            except Exception:
-                pass
+            for path in (sf, sf + ".meta"):
+                try:
+                    if os.path.exists(path):
+                        os.remove(path)
+                except Exception:
+                    pass
         for pf in getattr(self, 'pause_files', {}).values():
             try:
                 if os.path.exists(pf):
