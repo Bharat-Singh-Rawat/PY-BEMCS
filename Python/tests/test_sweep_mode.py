@@ -3035,8 +3035,11 @@ class TestSweepMixinAppIntegration(unittest.TestCase):
             dlg._write_tabular(csv_path, is_txt=False, notify=False)
             with open(csv_path, "r", encoding="utf-8") as f:
                 csv_content = f.read()
-            self.assertIn("grid_temps_C", csv_content)
-            self.assertIn("grid_1_temp_C", csv_content)
+            self.assertNotIn("parameter_id", csv_content)
+            self.assertNotIn("parameter_label", csv_content)
+            self.assertNotIn("warning_note", csv_content)
+            self.assertNotIn("grid_temps_C", csv_content)
+            self.assertNotIn("grid_1_temp_C", csv_content)
             self.assertIn("grid_1_temp_K", csv_content)
             dlg.close()
 

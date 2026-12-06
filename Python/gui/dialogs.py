@@ -2379,23 +2379,17 @@ class SweepResultsDialog(QDialog):
 
             max_n_grids = 0
             for r in self.results:
-                tc_l, _ = self._extract_row_grid_temps(r)
-                if len(tc_l) > max_n_grids:
-                    max_n_grids = len(tc_l)
+                _, tk_l = self._extract_row_grid_temps(r)
+                if len(tk_l) > max_n_grids:
+                    max_n_grids = len(tk_l)
 
-            grid_temp_headers = ["grid_temps_C"]
-            for g_i in range(1, max_n_grids + 1):
-                grid_temp_headers.append(f"grid_{g_i}_temp_C")
-                grid_temp_headers.append(f"grid_{g_i}_temp_K")
+            grid_temp_headers = [f"grid_{g_i}_temp_K" for g_i in range(1, max_n_grids + 1)]
 
             # Header row
             writer.writerow([
                 "scenario_idx",
-                "parameter_id",
-                "parameter_label",
                 "parameter_value",
                 "steady_state_reached",
-                "warning_note",
                 "iterations",
                 "computation_time_s",
                 "t_sim_us",
@@ -2419,7 +2413,6 @@ class SweepResultsDialog(QDialog):
 
             for r in self.results:
                 reached = r.get("steady_state_reached", True)
-                warn = "" if reached else f"WARNING: Max iterations ({r.get('max_iters_hit', 5000)}) reached without steady state"
                 val = r.get("parameter_value", "")
                 if is_sci and isinstance(val, (int, float)):
                     val_str = format_sci_value(val)
@@ -2441,24 +2434,18 @@ class SweepResultsDialog(QDialog):
                 p_max_str = f"{p_max:.4e}" if (isinstance(p_max, (int, float)) and np.isfinite(p_max)) else str(p_max)
                 p_frac_str = f"{p_frac:.4f}" if (isinstance(p_frac, (int, float)) and np.isfinite(p_frac)) else str(p_frac)
 
-                tc_l, tk_l = self._extract_row_grid_temps(r)
-                temp_summary_str = " | ".join(f"G{i+1}: {tc:.2f}C" for i, tc in enumerate(tc_l)) if tc_l else ""
-                grid_temp_vals = [temp_summary_str]
+                _, tk_l = self._extract_row_grid_temps(r)
+                grid_temp_vals = []
                 for g_i in range(max_n_grids):
-                    if g_i < len(tc_l):
-                        grid_temp_vals.append(f"{tc_l[g_i]:.2f}")
+                    if g_i < len(tk_l):
                         grid_temp_vals.append(f"{tk_l[g_i]:.2f}")
                     else:
-                        grid_temp_vals.append("")
                         grid_temp_vals.append("")
 
                 writer.writerow([
                     r.get("scenario_idx", ""),
-                    self.sweep_config.get("param_id", ""),
-                    param_label,
                     val_str,
                     "YES" if reached else "NO",
-                    warn,
                     r.get("steady_iterations", ""),
                     comp_s_str,
                     r.get("t_sim_us", ""),
