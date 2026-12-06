@@ -3243,6 +3243,158 @@ class TestSweepMixinAppIntegration(unittest.TestCase):
 
         self.win.exit_sweep(confirm_choice="no")
 
+    def test_interim_sweep_results_stopped_scenarios_accuracy_and_na(self):
+        """Verify interim compilation preserves real iters/time/energy/charge and writes N/A for unavailable runtime metrics."""
+        import csv
+        from unittest.mock import MagicMock
+
+        self.win.sweep_config = {
+            "param_id": "n0_plasma",
+            "param_label": "Plasma Density",
+            "param_unit": "m^-3",
+            "values": [1e17, 2e17, 3e17, 4e17],
+            "max_iterations": 5000,
+        }
+        self.win.sweep_results = [
+            {
+                "scenario_idx": 1,
+                "parameter_value": 1e17,
+                "steady_state_reached": True,
+                "steady_iterations": 200,
+                "computation_time_s": 25.0,
+                "t_sim_us": 0.1,
+                "saddle_potential_V": 800.0,
+                "divergence_deg": 10.5,
+                "divergence_2nd_plane_deg": 8.2,
+                "exit_ion_current_A": 0.05,
+                "perveance_effective": 1e-6,
+                "perveance_max": 2e-6,
+                "perveance_fraction": 0.5,
+                "transparency": 0.9,
+                "total_energy_J": 2.0e-5,
+                "total_charge_C": -1.0e-12,
+                "field_energy_J": 1.5e-5,
+            }
+        ]
+        # Stale _sweep_status_dict must NOT overwrite fresher worker status_dict
+        self.win._sweep_status_dict = {
+            2: {"status": "paused", "iter": 0, "computation_time_s": 0.0},
+        }
+        mock_worker = MagicMock()
+        mock_worker.get_status_dict.return_value = {
+            2: {
+                "status": "paused",
+                "iter": 45,
+                "parameter_value": 2e17,
+                "steady_state_reached": False,
+                "computation_time_s": 12.34,
+                "t_sim_us": 0.0225,
+                "min_pot": 750.0,
+                "div": 0.0,
+                "div_mid": 7.5,
+                "exit_ion_current_A": 0.02,
+                "perveance_effective": 4e-7,
+                "perveance_max": 2e-6,
+                "perveance_fraction": 0.2,
+                "transparency": 0.85,
+                "total_energy_J": 1.8e-5,
+                "total_charge_C": -2.1e-12,
+                "field_energy_J": 1.2e-5,
+            },
+            3: {
+                "status": "paused",
+                "iter": 5,
+                "parameter_value": 3e17,
+                "steady_state_reached": False,
+                "computation_time_s": 1.5,
+                "t_sim_us": 0.0025,
+                "min_pot": 710.0,
+                "div": None,
+                "div_mid": None,
+                "exit_ion_current_A": None,
+                "perveance_effective": None,
+                "perveance_max": 2e-6,
+                "perveance_fraction": None,
+                "transparency": None,
+                "total_energy_J": 1.25e-5,
+                "total_charge_C": -3.4e-12,
+                "field_energy_J": 9.1e-6,
+            },
+            4: {
+                "status": "queued",
+                "iter": 0,
+                "parameter_value": 4e17,
+                "steady_state_reached": False,
+                "computation_time_s": 0.0,
+            },
+        }
+        self.win.parallel_sweep_worker = mock_worker
+
+        self.win._compile_and_show_interim_sweep_results()
+        dlg = self.win.sweep_results_dialog
+        self.assertIsNotNone(dlg)
+        self.assertEqual(dlg.table.rowCount(), 4)
+
+        # Scenario 2: fresher iters/time kept, actual 0.0 divergence rendered as "0.00", energy/charge kept
+        self.assertEqual(dlg.table.item(1, 3).text(), "45")
+        self.assertEqual(dlg.table.item(1, 6).text(), "0.00")
+        self.assertEqual(dlg.table.item(1, 11).text(), "1.800e-05")
+
+        # Scenario 3: before exit, divergence/current/transparency/perveance_fraction are N/A, energy is present
+        self.assertEqual(dlg.table.item(2, 6).text(), "N/A")
+        self.assertEqual(dlg.table.item(2, 7).text(), "N/A")
+        self.assertEqual(dlg.table.item(2, 8).text(), "N/A")
+        self.assertEqual(dlg.table.item(2, 9).text(), "N/A")
+        self.assertEqual(dlg.table.item(2, 10).text(), "N/A")
+        self.assertEqual(dlg.table.item(2, 11).text(), "1.250e-05")
+
+        # Scenario 4: queued (0 iters), runtime-derived metrics are N/A
+        self.assertEqual(dlg.table.item(3, 3).text(), "0")
+        self.assertEqual(dlg.table.item(3, 6).text(), "N/A")
+        self.assertEqual(dlg.table.item(3, 11).text(), "N/A")
+
+        with tempfile.NamedTemporaryFile("w+", delete=False, suffix=".csv") as tmp:
+            csv_path = tmp.name
+        try:
+            dlg._write_tabular(csv_path, is_txt=False, notify=False)
+            with open(csv_path, "r", encoding="utf-8") as f:
+                rows = [r for r in csv.reader(f) if r and not r[0].startswith("#")]
+            headers = rows[0]
+            r2 = dict(zip(headers, rows[2]))
+            r3 = dict(zip(headers, rows[3]))
+            r4 = dict(zip(headers, rows[4]))
+
+            self.assertEqual(r2["iterations"], "45")
+            self.assertEqual(r2["computation_time_s"], "12.3400")
+            self.assertEqual(r2["beam_divergence_deg"], "0.0")
+            self.assertEqual(r2["total_energy_J"], "1.8e-05")
+            self.assertEqual(r2["total_charge_C"], "-2.1e-12")
+            self.assertEqual(r2["field_energy_J"], "1.2e-05")
+
+            self.assertEqual(r3["beam_divergence_deg"], "N/A")
+            self.assertEqual(r3["beam_divergence_2nd_plane_deg"], "N/A")
+            self.assertEqual(r3["exit_ion_current_A"], "N/A")
+            self.assertEqual(r3["perveance_effective"], "N/A")
+            self.assertEqual(r3["perveance_fraction"], "N/A")
+            self.assertEqual(r3["grid_transparency"], "N/A")
+            self.assertEqual(r3["total_energy_J"], "1.25e-05")
+            self.assertEqual(r3["total_charge_C"], "-3.4e-12")
+            self.assertEqual(r3["field_energy_J"], "9.1e-06")
+
+            self.assertEqual(r4["t_sim_us"], "N/A")
+            self.assertEqual(r4["saddle_potential_V"], "N/A")
+            self.assertEqual(r4["total_energy_J"], "N/A")
+            self.assertEqual(r4["total_charge_C"], "N/A")
+        finally:
+            if os.path.exists(csv_path):
+                os.remove(csv_path)
+
+        dlg.close()
+        self.win.parallel_sweep_worker = None
+        self.win._sweep_status_dict = {}
+        self.win.sweep_results = []
+        self.win.sweep_config = None
+
 
 if __name__ == "__main__":
     unittest.main()

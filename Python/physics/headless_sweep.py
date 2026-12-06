@@ -54,8 +54,8 @@ def _save_sim_checkpoint(checkpoint_file, sim, scenario_iters, first_grid_entry_
     ckpt = {
         "scenario_iters": int(scenario_iters),
         "first_grid_entry_iter": first_grid_entry_iter,
-        "last_valid_div": float(last_valid_div),
-        "last_valid_div_mid": float(last_valid_div_mid),
+        "last_valid_div": float(last_valid_div) if last_valid_div is not None else None,
+        "last_valid_div_mid": float(last_valid_div_mid) if last_valid_div_mid is not None else None,
         "comp_time_s": float(comp_time_s),
         "hist_dict": hist_dict,
         "nx": int(sim.nx),
@@ -293,8 +293,8 @@ def _restore_sim_checkpoint(checkpoint_file, sim):
     return (
         int(ckpt["scenario_iters"]),
         ckpt.get("first_grid_entry_iter"),
-        float(ckpt.get("last_valid_div", 0.0)),
-        float(ckpt.get("last_valid_div_mid", 0.0)),
+        float(ckpt["last_valid_div"]) if ckpt.get("last_valid_div") is not None else None,
+        float(ckpt["last_valid_div_mid"]) if ckpt.get("last_valid_div_mid") is not None else None,
         float(ckpt.get("comp_time_s", 0.0)),
         ckpt.get("hist_dict", {}),
     )
@@ -323,7 +323,7 @@ def write_scenario_meta(state_file: str, state_dict: dict):
         "parameter_value": state_dict.get("parameter_value"),
         "steady_state_reached": bool(state_dict.get("steady_state_reached", False)),
         "computation_time_s": float(state_dict.get("computation_time_s", 0.0)),
-        "t_sim_us": float(state_dict.get("t_sim_us", 0.0)),
+        "t_sim_us": state_dict.get("t_sim_us"),
         "min_pot": state_dict.get("min_pot"),
         "div": state_dict.get("div"),
         "div_mid": state_dict.get("div_mid"),
@@ -332,9 +332,98 @@ def write_scenario_meta(state_file: str, state_dict: dict):
         "perveance_max": state_dict.get("perveance_max"),
         "perveance_fraction": state_dict.get("perveance_fraction"),
         "transparency": state_dict.get("transparency"),
+        "total_energy_J": state_dict.get("total_energy_J"),
+        "total_charge_C": state_dict.get("total_charge_C"),
+        "field_energy_J": state_dict.get("field_energy_J"),
         "T_grids": state_dict.get("T_grids"),
     }
     write_scenario_state(state_file + ".meta", meta)
+
+
+def _collect_runtime_metrics(sim, scenario_iters, scenario_params, last_valid_div, last_valid_div_mid):
+    """Collect runtime-derived metrics, returning None for quantities not yet available."""
+    if scenario_iters <= 0:
+        return {
+            "t_sim_us": None,
+            "min_pot": None,
+            "div": None,
+            "div_mid": None,
+            "exit_ion_current_A": None,
+            "perveance_effective": None,
+            "perveance_max": None,
+            "perveance_fraction": None,
+            "transparency": None,
+            "total_energy_J": None,
+            "total_charge_C": None,
+            "field_energy_J": None,
+        }
+
+    dt_val = float(getattr(sim, 'dt', 5e-10))
+    t_sim_us = float(scenario_iters * dt_val * 1e6)
+
+    min_pot_val = getattr(sim, 'min_pot', getattr(sim, 'saddle_point_potential', np.nan))
+    min_pot = float(min_pot_val) if (min_pot_val is not None and np.isfinite(min_pot_val)) else None
+
+    div_val = getattr(sim, 'current_div', np.nan)
+    div = float(div_val) if (div_val is not None and np.isfinite(div_val)) else last_valid_div
+
+    div_mid_val = getattr(sim, 'current_div_mid', np.nan)
+    div_mid = float(div_mid_val) if (div_mid_val is not None and np.isfinite(div_mid_val)) else last_valid_div_mid
+
+    entered_optics = float(getattr(sim, 'entered_optics', 0.0))
+    transmitted_ions = float(getattr(sim, 'transmitted_ions', 0.0))
+
+    if entered_optics <= 0.0:
+        trans = None
+    else:
+        trans_raw = float(sim.get_transparency()) if hasattr(sim, 'get_transparency') else 0.0
+        trans = trans_raw if np.isfinite(trans_raw) else None
+
+    if transmitted_ions <= 0.0 and div is None:
+        i_exit = None
+    else:
+        i_raw = float(getattr(sim, 'exit_ion_current_avg', getattr(sim, 'exit_ion_current_step', 0.0)))
+        i_exit = i_raw if np.isfinite(i_raw) else None
+
+    p_eff_raw, p_max_raw, perv_frac_raw = compute_perveance_metrics_static(
+        grids=scenario_params.get("grids", []),
+        i_exit=i_exit if i_exit is not None else 0.0,
+        q_ion=getattr(sim, 'q_ion', 1.602e-19),
+        m_ion=getattr(sim, 'm_ion', 131.293 * 1.6605e-27),
+        is_axisymmetric=getattr(sim, 'is_axisymmetric', False),
+        geometry=getattr(sim, 'geometry', 'half_hole'),
+    )
+    p_max = float(p_max_raw) if np.isfinite(p_max_raw) else None
+    if i_exit is None:
+        p_eff = None
+        perv_frac = None
+    else:
+        p_eff = float(p_eff_raw) if np.isfinite(p_eff_raw) else None
+        perv_frac = float(perv_frac_raw) if np.isfinite(perv_frac_raw) else None
+
+    e_tot_hist = getattr(sim, 'energy_history_tot', None)
+    total_energy_J = float(e_tot_hist[-1]) if (e_tot_hist and np.isfinite(e_tot_hist[-1])) else None
+
+    fe_hist = getattr(sim, 'energy_history_fe', None)
+    field_energy_J = float(fe_hist[-1]) if (fe_hist and np.isfinite(fe_hist[-1])) else None
+
+    q_net_hist = getattr(sim, 'charge_history_q_net', None)
+    total_charge_C = float(q_net_hist[-1]) if (q_net_hist and np.isfinite(q_net_hist[-1])) else None
+
+    return {
+        "t_sim_us": t_sim_us,
+        "min_pot": min_pot,
+        "div": div,
+        "div_mid": div_mid,
+        "exit_ion_current_A": i_exit,
+        "perveance_effective": p_eff,
+        "perveance_max": p_max,
+        "perveance_fraction": perv_frac,
+        "transparency": trans,
+        "total_energy_J": total_energy_J,
+        "total_charge_C": total_charge_C,
+        "field_energy_J": field_energy_J,
+    }
 
 
 def write_scenario_state(state_file: str, data: dict):
@@ -742,8 +831,8 @@ def run_single_sweep_scenario_worker(payload: dict) -> dict:
     tracking_buffer = []
     gif_frame_history = []
     last_tracked_iter = -1
-    last_valid_div = 0.0
-    last_valid_div_mid = 0.0
+    last_valid_div = None
+    last_valid_div_mid = None
     prev_comp_time_s = 0.0
     eff_extract_limit = 300000
 
@@ -781,6 +870,7 @@ def run_single_sweep_scenario_worker(payload: dict) -> dict:
             except Exception:
                 pass
 
+    init_rt = _collect_runtime_metrics(sim, scenario_iters, scenario_params, last_valid_div, last_valid_div_mid)
     init_state = {
         "status": "running",
         "iter": scenario_iters,
@@ -788,11 +878,7 @@ def run_single_sweep_scenario_worker(payload: dict) -> dict:
         "parameter_value": parameter_value,
         "steady_state_reached": False,
         "computation_time_s": float(prev_comp_time_s),
-        "t_sim_us": float(scenario_iters * float(getattr(sim, 'dt', 5e-10)) * 1e6),
-        "div": last_valid_div,
-        "div_mid": last_valid_div_mid,
-        "exit_ion_current_A": float(getattr(sim, 'exit_ion_current_avg', 0.0)),
-        "transparency": float(sim.get_transparency()) if hasattr(sim, 'get_transparency') else 0.0,
+        **init_rt,
         "prim_xy": prim_xy,
         "e_prim_eV": e_prim,
         "cex_xy": cex_xy,
@@ -866,8 +952,14 @@ def run_single_sweep_scenario_worker(payload: dict) -> dict:
                 except Exception:
                     pass
             paused_state = dict(run_state) if 'run_state' in locals() else dict(init_state)
+            paused_rt = _collect_runtime_metrics(sim, scenario_iters, scenario_params, last_valid_div, last_valid_div_mid)
             paused_state["status"] = "paused"
             paused_state["iter"] = scenario_iters
+            paused_state["computation_time_s"] = float(prev_comp_time_s + scenario_timer.get_duration())
+            paused_state.update(paused_rt)
+            paused_state["energy_history_fe"] = list(getattr(sim, 'energy_history_fe', []))
+            paused_state["energy_history_tot"] = list(getattr(sim, 'energy_history_tot', []))
+            paused_state["charge_history_q_net"] = list(getattr(sim, 'charge_history_q_net', []))
             paused_state["prim_xy"] = prim_xy
             paused_state["e_prim_eV"] = e_prim
             paused_state["cex_xy"] = cex_xy
@@ -1020,16 +1112,8 @@ def run_single_sweep_scenario_worker(payload: dict) -> dict:
                 except Exception:
                     pass
 
-            t_us = t_sim_s * 1e6
             cur_comp_time = prev_comp_time_s + scenario_timer.get_duration()
-            p_eff_c, p_max_c, perv_frac_c = compute_perveance_metrics_static(
-                grids=scenario_params.get("grids", []),
-                i_exit=i_step_c,
-                q_ion=getattr(sim, 'q_ion', 1.602e-19),
-                m_ion=getattr(sim, 'm_ion', 131.293 * 1.6605e-27),
-                is_axisymmetric=getattr(sim, 'is_axisymmetric', False),
-                geometry=getattr(sim, 'geometry', 'half_hole'),
-            )
+            rt_metrics = _collect_runtime_metrics(sim, scenario_iters, scenario_params, last_valid_div, last_valid_div_mid)
 
             if not is_active_view and state_file and status_dict is None:
                 # Non-viewed scenarios only emit lightweight telemetry (<500 B) during live runs
@@ -1040,15 +1124,7 @@ def run_single_sweep_scenario_worker(payload: dict) -> dict:
                     "parameter_value": parameter_value,
                     "steady_state_reached": False,
                     "computation_time_s": float(cur_comp_time),
-                    "t_sim_us": float(t_us),
-                    "min_pot": float(min_pot_c),
-                    "div": last_valid_div,
-                    "div_mid": last_valid_div_mid,
-                    "exit_ion_current_A": i_step_c,
-                    "perveance_effective": float(p_eff_c),
-                    "perveance_max": float(p_max_c),
-                    "perveance_fraction": float(perv_frac_c),
-                    "transparency": trans_c,
+                    **rt_metrics,
                     "T_grids": [float(t) for t in t_grids_c],
                 })
             else:
@@ -1078,15 +1154,7 @@ def run_single_sweep_scenario_worker(payload: dict) -> dict:
                     "parameter_value": parameter_value,
                     "steady_state_reached": False,
                     "computation_time_s": float(cur_comp_time),
-                    "t_sim_us": float(t_us),
-                    "min_pot": float(min_pot_c),
-                    "div": last_valid_div,
-                    "div_mid": last_valid_div_mid,
-                    "exit_ion_current_A": i_step_c,
-                    "perveance_effective": float(p_eff_c),
-                    "perveance_max": float(p_max_c),
-                    "perveance_fraction": float(perv_frac_c),
-                    "transparency": trans_c,
+                    **rt_metrics,
                     "prim_xy": disp_prim_xy,
                     "e_prim_eV": disp_e_prim,
                     "cex_xy": disp_cex_xy,
@@ -1268,28 +1336,19 @@ def run_single_sweep_scenario_worker(payload: dict) -> dict:
                 "last_tracked_iter": last_tracked_iter,
             },
         )
-    t_sim_us = (sim.iteration * sim.dt * 1e6) if hasattr(sim, 'dt') else 0.0
-    e_tot = sim.energy_history_tot[-1] if hasattr(sim, 'energy_history_tot') and sim.energy_history_tot else 0.0
-    q_net = sim.charge_history_q_net[-1] if hasattr(sim, 'charge_history_q_net') and sim.charge_history_q_net else 0.0
-    fe = sim.energy_history_fe[-1] if hasattr(sim, 'energy_history_fe') and sim.energy_history_fe else 0.0
-    saddle_v = sim.min_pot if hasattr(sim, 'min_pot') else 0.0
-
-    div_val = getattr(sim, 'current_div', 0.0)
-    div = float(div_val) if np.isfinite(div_val) else last_valid_div
-
-    div_plane2_val = getattr(sim, 'current_div_mid', 0.0)
-    div_plane2 = float(div_plane2_val) if np.isfinite(div_plane2_val) else last_valid_div_mid
-    i_exit = float(getattr(sim, 'exit_ion_current_avg', getattr(sim, 'exit_ion_current_step', 0.0)))
-    trans = float(sim.get_transparency()) if hasattr(sim, 'get_transparency') else 0.0
-
-    p_eff, p_max, perv_frac = compute_perveance_metrics_static(
-        grids=scenario_params.get("grids", []),
-        i_exit=i_exit,
-        q_ion=getattr(sim, 'q_ion', 1.602e-19),
-        m_ion=getattr(sim, 'm_ion', 131.293 * 1.6605e-27),
-        is_axisymmetric=getattr(sim, 'is_axisymmetric', False),
-        geometry=getattr(sim, 'geometry', 'half_hole'),
-    )
+    final_rt = _collect_runtime_metrics(sim, scenario_iters, scenario_params, last_valid_div, last_valid_div_mid)
+    t_sim_us = final_rt["t_sim_us"]
+    e_tot = final_rt["total_energy_J"]
+    q_net = final_rt["total_charge_C"]
+    fe = final_rt["field_energy_J"]
+    saddle_v = final_rt["min_pot"]
+    div = final_rt["div"]
+    div_plane2 = final_rt["div_mid"]
+    i_exit = final_rt["exit_ion_current_A"]
+    trans = final_rt["transparency"]
+    p_eff = final_rt["perveance_effective"]
+    p_max = final_rt["perveance_max"]
+    perv_frac = final_rt["perveance_fraction"]
 
     t_grids_final_K = [float(t) for t in getattr(sim, 'T_grids', [])]
     if not t_grids_final_K and T_hists:
@@ -1307,22 +1366,22 @@ def run_single_sweep_scenario_worker(payload: dict) -> dict:
         "max_iters_hit": max_iters if max_hit else None,
         "steady_iterations": int(scenario_iters),
         "computation_time_s": float(comp_time_s),
-        "t_sim_us": float(t_sim_us),
-        "saddle_potential_V": float(saddle_v),
-        "divergence_deg": float(div),
-        "divergence_2nd_plane_deg": float(div_plane2),
-        "divergence_plane2_deg": float(div_plane2),
-        "exit_ion_current_A": float(i_exit),
-        "perveance_effective": float(p_eff),
-        "Peffective": float(p_eff),
-        "perveance_max": float(p_max),
-        "Pmax": float(p_max),
-        "perveance_fraction": float(perv_frac),
-        "P_fraction": float(perv_frac),
-        "transparency": float(trans),
-        "total_energy_J": float(e_tot),
-        "total_charge_C": float(q_net),
-        "field_energy_J": float(fe),
+        "t_sim_us": t_sim_us,
+        "saddle_potential_V": saddle_v,
+        "divergence_deg": div,
+        "divergence_2nd_plane_deg": div_plane2,
+        "divergence_plane2_deg": div_plane2,
+        "exit_ion_current_A": i_exit,
+        "perveance_effective": p_eff,
+        "Peffective": p_eff,
+        "perveance_max": p_max,
+        "Pmax": p_max,
+        "perveance_fraction": perv_frac,
+        "P_fraction": perv_frac,
+        "transparency": trans,
+        "total_energy_J": e_tot,
+        "total_charge_C": q_net,
+        "field_energy_J": fe,
         "T_grids_K": t_grids_final_K,
         "T_grids_C": t_grids_final_C,
         "iter_history": list(iter_hist),
@@ -1348,14 +1407,14 @@ def run_single_sweep_scenario_worker(payload: dict) -> dict:
         "parameter_value": parameter_value,
         "steady_state_reached": bool(steady_reached),
         "computation_time_s": float(comp_time_s),
-        "t_sim_us": float(t_sim_us),
+        "t_sim_us": t_sim_us,
         "div": div,
         "div_mid": div_plane2,
         "exit_ion_current_A": i_exit,
-        "perveance_effective": float(p_eff),
-        "perveance_max": float(p_max),
-        "perveance_fraction": float(perv_frac),
-        "transparency": float(trans),
+        "perveance_effective": p_eff,
+        "perveance_max": p_max,
+        "perveance_fraction": perv_frac,
+        "transparency": trans,
         "prim_xy": prim_xy,
         "e_prim_eV": e_prim,
         "cex_xy": cex_xy,

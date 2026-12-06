@@ -2200,19 +2200,19 @@ class SweepResultsDialog(QDialog):
             ss_reached = res.get("steady_state_reached", True)
             iters = res.get("steady_iterations", 0)
             comp_time = res.get("computation_time_s")
-            saddle_v = res.get("saddle_potential_V", 0.0)
-            div = res.get("divergence_deg", res.get("divergence_grid_deg", 0.0))
+            saddle_v = res.get("saddle_potential_V")
+            div = res.get("divergence_deg", res.get("divergence_grid_deg"))
             div_2nd = res.get("divergence_2nd_plane_deg")
             if div_2nd is None:
                 div_2nd = res.get("divergence_plane2_deg")
             if div_2nd is None:
-                div_2nd = res.get("divergence_mid_deg", 0.0)
-            i_exit = res.get("exit_ion_current_A", 0.0)
+                div_2nd = res.get("divergence_mid_deg")
+            i_exit = res.get("exit_ion_current_A")
             perv_frac = res.get("perveance_fraction")
             if perv_frac is None:
                 perv_frac = res.get("P_fraction")
-            trans = res.get("transparency", 0.0)
-            e_tot = res.get("total_energy_J", 0.0)
+            trans = res.get("transparency")
+            e_tot = res.get("total_energy_J")
 
             ss_text = "✓ YES" if ss_reached else f"⚠️ NO (Max {res.get('max_iters_hit', 5000)})"
 
@@ -2234,16 +2234,13 @@ class SweepResultsDialog(QDialog):
                 item_comp.setToolTip(f"Wall-clock simulation duration: {comp_time:.3f} seconds")
             self.table.setItem(row, 4, item_comp)
 
-            self.table.setItem(row, 5, QTableWidgetItem(f"{saddle_v:.2f}"))
-            div_str = f"{div:.2f}" if (isinstance(div, (int, float)) and np.isfinite(div)) else str(div)
-            self.table.setItem(row, 6, QTableWidgetItem(div_str))
-            div_2nd_str = f"{div_2nd:.2f}" if (isinstance(div_2nd, (int, float)) and np.isfinite(div_2nd)) else str(div_2nd)
-            self.table.setItem(row, 7, QTableWidgetItem(div_2nd_str))
-            self.table.setItem(row, 8, QTableWidgetItem(f"{i_exit:.3e}"))
-            perv_frac_str = f"{perv_frac:.4f}" if (isinstance(perv_frac, (int, float)) and np.isfinite(perv_frac)) else ("N/A" if perv_frac is None else str(perv_frac))
-            self.table.setItem(row, 9, QTableWidgetItem(perv_frac_str))
-            self.table.setItem(row, 10, QTableWidgetItem(f"{trans:.3f}"))
-            self.table.setItem(row, 11, QTableWidgetItem(f"{e_tot:.3e}"))
+            self.table.setItem(row, 5, QTableWidgetItem(self._fmt_metric(saddle_v, ".2f")))
+            self.table.setItem(row, 6, QTableWidgetItem(self._fmt_metric(div, ".2f")))
+            self.table.setItem(row, 7, QTableWidgetItem(self._fmt_metric(div_2nd, ".2f")))
+            self.table.setItem(row, 8, QTableWidgetItem(self._fmt_metric(i_exit, ".3e")))
+            self.table.setItem(row, 9, QTableWidgetItem(self._fmt_metric(perv_frac, ".4f")))
+            self.table.setItem(row, 10, QTableWidgetItem(self._fmt_metric(trans, ".3f")))
+            self.table.setItem(row, 11, QTableWidgetItem(self._fmt_metric(e_tot, ".3e")))
 
             t_c_list, t_k_list = self._extract_row_grid_temps(res)
             if t_c_list:
@@ -2275,6 +2272,21 @@ class SweepResultsDialog(QDialog):
         btn_row.addWidget(btn_close)
 
         layout.addLayout(btn_row)
+
+    @staticmethod
+    def _fmt_metric(val, fmt_spec=None):
+        """Format a numeric metric for display/export, returning 'N/A' when unavailable."""
+        if val is None:
+            return "N/A"
+        if isinstance(val, (int, float, np.number)):
+            fval = float(val)
+            if not np.isfinite(fval):
+                return "N/A"
+            if fmt_spec is None:
+                return val
+            return format(fval, fmt_spec)
+        s = str(val).strip()
+        return s if s else "N/A"
 
     @staticmethod
     def _extract_row_grid_temps(res: dict):
@@ -2418,21 +2430,21 @@ class SweepResultsDialog(QDialog):
                     val_str = format_sci_value(val)
                 else:
                     val_str = val
-                comp_s = r.get("computation_time_s", "")
-                comp_s_str = f"{comp_s:.4f}" if (isinstance(comp_s, (int, float)) and np.isfinite(comp_s)) else str(comp_s)
-                div_val = r.get("divergence_deg", r.get("divergence_grid_deg", ""))
+                comp_s = r.get("computation_time_s")
+                comp_s_str = self._fmt_metric(comp_s, ".4f")
+                div_val = r.get("divergence_deg", r.get("divergence_grid_deg"))
                 div_2nd_val = r.get("divergence_2nd_plane_deg")
                 if div_2nd_val is None:
                     div_2nd_val = r.get("divergence_plane2_deg")
                 if div_2nd_val is None:
-                    div_2nd_val = r.get("divergence_mid_deg", "")
+                    div_2nd_val = r.get("divergence_mid_deg")
 
-                p_eff = r.get("perveance_effective", r.get("Peffective", ""))
-                p_max = r.get("perveance_max", r.get("Pmax", ""))
-                p_frac = r.get("perveance_fraction", r.get("P_fraction", ""))
-                p_eff_str = f"{p_eff:.4e}" if (isinstance(p_eff, (int, float)) and np.isfinite(p_eff)) else str(p_eff)
-                p_max_str = f"{p_max:.4e}" if (isinstance(p_max, (int, float)) and np.isfinite(p_max)) else str(p_max)
-                p_frac_str = f"{p_frac:.4f}" if (isinstance(p_frac, (int, float)) and np.isfinite(p_frac)) else str(p_frac)
+                p_eff = r.get("perveance_effective", r.get("Peffective"))
+                p_max = r.get("perveance_max", r.get("Pmax"))
+                p_frac = r.get("perveance_fraction", r.get("P_fraction"))
+                p_eff_str = self._fmt_metric(p_eff, ".4e")
+                p_max_str = self._fmt_metric(p_max, ".4e")
+                p_frac_str = self._fmt_metric(p_frac, ".4f")
 
                 _, tk_l = self._extract_row_grid_temps(r)
                 grid_temp_vals = []
@@ -2448,18 +2460,18 @@ class SweepResultsDialog(QDialog):
                     "YES" if reached else "NO",
                     r.get("steady_iterations", ""),
                     comp_s_str,
-                    r.get("t_sim_us", ""),
-                    r.get("saddle_potential_V", ""),
-                    div_val,
-                    div_2nd_val,
-                    r.get("exit_ion_current_A", ""),
+                    self._fmt_metric(r.get("t_sim_us")),
+                    self._fmt_metric(r.get("saddle_potential_V")),
+                    self._fmt_metric(div_val),
+                    self._fmt_metric(div_2nd_val),
+                    self._fmt_metric(r.get("exit_ion_current_A")),
                     p_eff_str,
                     p_max_str,
                     p_frac_str,
-                    r.get("transparency", ""),
-                    r.get("total_energy_J", ""),
-                    r.get("total_charge_C", ""),
-                    r.get("field_energy_J", ""),
+                    self._fmt_metric(r.get("transparency")),
+                    self._fmt_metric(r.get("total_energy_J")),
+                    self._fmt_metric(r.get("total_charge_C")),
+                    self._fmt_metric(r.get("field_energy_J")),
                     *grid_temp_vals,
                 ])
 

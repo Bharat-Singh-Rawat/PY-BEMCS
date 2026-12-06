@@ -4347,7 +4347,20 @@ class SweepMixin:
             if hasattr(self, 'parallel_sweep_worker') and self.parallel_sweep_worker is not None and self.parallel_sweep_worker.isRunning():
                 try:
                     self.parallel_sweep_worker.pause_all_scenarios()
-                    time.sleep(0.25)
+                    # Give running worker processes a brief window to flush paused_state to disk
+                    deadline = time.perf_counter() + 1.5
+                    while time.perf_counter() < deadline:
+                        time.sleep(0.1)
+                        try:
+                            cur_st = self.parallel_sweep_worker.get_light_status_dict()
+                            still_running = any(
+                                isinstance(v, dict) and v.get("status") == "running"
+                                for v in cur_st.values()
+                            )
+                            if not still_running:
+                                break
+                        except Exception:
+                            break
                 except Exception:
                     pass
             self._compile_and_show_interim_sweep_results()
@@ -4361,11 +4374,21 @@ class SweepMixin:
         status_dict = {}
         if hasattr(self, 'parallel_sweep_worker') and self.parallel_sweep_worker is not None:
             try:
-                status_dict = self.parallel_sweep_worker.get_status_dict()
+                status_dict = dict(self.parallel_sweep_worker.get_status_dict())
             except Exception:
                 status_dict = {}
         if hasattr(self, '_sweep_status_dict') and self._sweep_status_dict:
-            status_dict.update(self._sweep_status_dict)
+            for k_scen, v_dict in self._sweep_status_dict.items():
+                if not isinstance(v_dict, dict):
+                    continue
+                if k_scen not in status_dict:
+                    status_dict[k_scen] = v_dict
+                else:
+                    cur_d = status_dict[k_scen]
+                    v_iter = int(v_dict.get("iter", 0) or 0)
+                    c_iter = int(cur_d.get("iter", 0) or 0)
+                    if (v_dict.get("status") == "done" and cur_d.get("status") != "done") or (v_iter > c_iter):
+                        status_dict[k_scen] = v_dict
 
         cfg = getattr(self, 'sweep_config', {}) or {}
         param_id = cfg.get("param_id", "")
@@ -4379,31 +4402,59 @@ class SweepMixin:
                 sim = self.sim
                 cur_iter = getattr(sim, 'iteration', 0)
                 scen_iter = cur_iter - getattr(self, 'sweep_scenario_start_iter', 0)
-                div_val = getattr(sim, 'current_div', 0.0)
-                div_m_val = getattr(sim, 'current_div_mid', 0.0)
-                saddle_v = getattr(sim, 'min_pot', getattr(sim, 'saddle_point_potential', 0.0))
-                i_exit = getattr(sim, 'exit_ion_current', 0.0)
-                p_eff, p_max, perv_frac = self._compute_perveance_metrics(i_exit)
-                status_dict[cur_scen] = {
-                    "iter": scen_iter,
-                    "parameter_value": values[cur_seq_idx] if cur_seq_idx < len(values) else 0.0,
-                    "steady_state_reached": False,
-                    "computation_time_s": (
-                        self._sweep_scenario_timer.get_duration()
-                        if hasattr(self, '_sweep_scenario_timer') and self._sweep_scenario_timer is not None
-                        else (get_active_clock() - getattr(self, 'sweep_scenario_start_wall_time', get_active_clock()))
-                    ),
-                    "t_sim_us": float(getattr(sim, 'time_sim', 0.0)) * 1e6,
-                    "min_pot": float(saddle_v) if np.isfinite(saddle_v) else 0.0,
-                    "div": float(div_val) if np.isfinite(div_val) else 0.0,
-                    "div_mid": float(div_m_val) if np.isfinite(div_m_val) else 0.0,
-                    "exit_ion_current_A": float(i_exit) if np.isfinite(i_exit) else 0.0,
-                    "perveance_fraction": float(perv_frac) if np.isfinite(perv_frac) else 0.0,
-                    "transparency": float(getattr(sim, 'transparency', 0.0)),
-                    "T_grids": [float(t) for t in getattr(sim, 'T_grids', [])],
-                    "T_grids_K": [float(t) for t in getattr(sim, 'T_grids', [])],
-                    "T_grids_C": [float(t - 273.15) for t in getattr(sim, 'T_grids', [])],
-                }
+                if scen_iter > 0:
+                    div_raw = getattr(sim, 'current_div', np.nan)
+                    div_val = float(div_raw) if (div_raw is not None and np.isfinite(div_raw)) else None
+                    div_m_raw = getattr(sim, 'current_div_mid', np.nan)
+                    div_m_val = float(div_m_raw) if (div_m_raw is not None and np.isfinite(div_m_raw)) else None
+                    saddle_raw = getattr(sim, 'min_pot', getattr(sim, 'saddle_point_potential', np.nan))
+                    saddle_v = float(saddle_raw) if (saddle_raw is not None and np.isfinite(saddle_raw)) else None
+                    entered_optics = float(getattr(sim, 'entered_optics', 0.0))
+                    transmitted_ions = float(getattr(sim, 'transmitted_ions', 0.0))
+                    trans_val = (
+                        float(sim.get_transparency()) if (entered_optics > 0.0 and hasattr(sim, 'get_transparency'))
+                        else (float(getattr(sim, 'transparency', 0.0)) if entered_optics > 0.0 else None)
+                    )
+                    if transmitted_ions <= 0.0 and div_val is None:
+                        i_exit = None
+                        p_eff, p_max, perv_frac = self._compute_perveance_metrics(0.0)
+                        p_eff = None
+                        perv_frac = None
+                    else:
+                        i_raw = float(getattr(sim, 'exit_ion_current_avg', getattr(sim, 'exit_ion_current', 0.0)))
+                        i_exit = i_raw if np.isfinite(i_raw) else None
+                        p_eff, p_max, perv_frac = self._compute_perveance_metrics(i_exit if i_exit is not None else 0.0)
+                        p_eff = float(p_eff) if np.isfinite(p_eff) else None
+                        perv_frac = float(perv_frac) if np.isfinite(perv_frac) else None
+                    p_max = float(p_max) if np.isfinite(p_max) else None
+                    e_tot_h = getattr(sim, 'energy_history_tot', None)
+                    fe_h = getattr(sim, 'energy_history_fe', None)
+                    q_net_h = getattr(sim, 'charge_history_q_net', None)
+                    status_dict[cur_scen] = {
+                        "iter": scen_iter,
+                        "parameter_value": values[cur_seq_idx] if cur_seq_idx < len(values) else 0.0,
+                        "steady_state_reached": False,
+                        "computation_time_s": (
+                            self._sweep_scenario_timer.get_duration()
+                            if hasattr(self, '_sweep_scenario_timer') and self._sweep_scenario_timer is not None
+                            else (get_active_clock() - getattr(self, 'sweep_scenario_start_wall_time', get_active_clock()))
+                        ),
+                        "t_sim_us": float(getattr(sim, 'time_sim', 0.0)) * 1e6,
+                        "min_pot": saddle_v,
+                        "div": div_val,
+                        "div_mid": div_m_val,
+                        "exit_ion_current_A": i_exit,
+                        "perveance_effective": p_eff,
+                        "perveance_max": p_max,
+                        "perveance_fraction": perv_frac,
+                        "transparency": trans_val,
+                        "total_energy_J": float(e_tot_h[-1]) if (e_tot_h and np.isfinite(e_tot_h[-1])) else None,
+                        "total_charge_C": float(q_net_h[-1]) if (q_net_h and np.isfinite(q_net_h[-1])) else None,
+                        "field_energy_J": float(fe_h[-1]) if (fe_h and np.isfinite(fe_h[-1])) else None,
+                        "T_grids": [float(t) for t in getattr(sim, 'T_grids', [])],
+                        "T_grids_K": [float(t) for t in getattr(sim, 'T_grids', [])],
+                        "T_grids_C": [float(t - 273.15) for t in getattr(sim, 'T_grids', [])],
+                    }
 
         all_results = []
         for idx, val in enumerate(values):
@@ -4423,46 +4474,95 @@ class SweepMixin:
                 for g_idx, (tk, tc) in enumerate(zip(t_grids_k_info, t_grids_c_info), start=1):
                     grid_temps_info[f"grid_{g_idx}_temp_K"] = tk
                     grid_temps_info[f"grid_{g_idx}_temp_C"] = tc
-                i_exit_val = float(info.get("exit_ion_current_A", 0.0))
-                p_eff_val = info.get("perveance_effective")
-                p_max_val = info.get("perveance_max")
-                p_frac_val = info.get("perveance_fraction")
-                if p_eff_val is None or p_max_val is None or p_frac_val is None or (float(p_frac_val) == 0.0 and i_exit_val > 0.0):
+                scen_iter = int(info.get("iter", 0) or 0)
+
+                def _opt_float(v):
+                    if v is None:
+                        return None
                     try:
-                        from physics.headless_sweep import compute_perveance_metrics_static, apply_sweep_param_to_dict
-                        base_p = getattr(self, '_sweep_base_params', None) or (self.get_params() if hasattr(self, 'get_params') else {})
-                        scen_p = apply_sweep_param_to_dict(base_p, param_id, float(info.get("parameter_value", val)), sweep_config=cfg)
-                        p_eff_val, p_max_val, p_frac_val = compute_perveance_metrics_static(
-                            grids=scen_p.get("grids", []),
-                            i_exit=i_exit_val,
-                            q_ion=getattr(self.sim, 'q_ion', 1.602e-19) if hasattr(self, 'sim') else 1.602e-19,
-                            m_ion=getattr(self.sim, 'm_ion', 131.293 * 1.6605e-27) if hasattr(self, 'sim') else 131.293 * 1.6605e-27,
-                            is_axisymmetric=getattr(self.sim, 'is_axisymmetric', False) if hasattr(self, 'sim') else False,
-                            geometry=getattr(self.sim, 'geometry', 'half_hole') if hasattr(self, 'sim') else 'half_hole',
-                        )
-                    except Exception:
-                        p_eff_val = float(p_eff_val or 0.0)
-                        p_max_val = float(p_max_val or 0.0)
-                        p_frac_val = float(p_frac_val or 0.0)
+                        fv = float(v)
+                        return fv if np.isfinite(fv) else None
+                    except (TypeError, ValueError):
+                        return None
+
+                if scen_iter <= 0:
+                    t_sim_val = None
+                    saddle_val = None
+                    div_val = None
+                    div_mid_val = None
+                    i_exit_val = None
+                    p_eff_val = None
+                    p_max_val = None
+                    p_frac_val = None
+                    trans_val = None
+                    e_tot_val = None
+                    q_net_val = None
+                    fe_val = None
+                else:
+                    t_sim_val = _opt_float(info.get("t_sim_us"))
+                    saddle_val = _opt_float(info.get("min_pot", info.get("saddle_potential_V")))
+                    div_val = _opt_float(info.get("div", info.get("divergence_deg")))
+                    div_mid_val = _opt_float(info.get("div_mid", info.get("divergence_2nd_plane_deg")))
+                    i_exit_val = _opt_float(info.get("exit_ion_current_A"))
+                    trans_val = _opt_float(info.get("transparency"))
+
+                    p_eff_val = _opt_float(info.get("perveance_effective"))
+                    p_max_val = _opt_float(info.get("perveance_max"))
+                    p_frac_val = _opt_float(info.get("perveance_fraction"))
+                    if i_exit_val is not None and (
+                        p_eff_val is None or p_max_val is None or p_frac_val is None
+                        or (p_frac_val == 0.0 and i_exit_val > 0.0)
+                    ):
+                        try:
+                            from physics.headless_sweep import compute_perveance_metrics_static, apply_sweep_param_to_dict
+                            base_p = getattr(self, '_sweep_base_params', None) or (self.get_params() if hasattr(self, 'get_params') else {})
+                            scen_p = apply_sweep_param_to_dict(base_p, param_id, float(info.get("parameter_value", val)), sweep_config=cfg)
+                            p_eff_val, p_max_val, p_frac_val = compute_perveance_metrics_static(
+                                grids=scen_p.get("grids", []),
+                                i_exit=i_exit_val,
+                                q_ion=getattr(self.sim, 'q_ion', 1.602e-19) if hasattr(self, 'sim') else 1.602e-19,
+                                m_ion=getattr(self.sim, 'm_ion', 131.293 * 1.6605e-27) if hasattr(self, 'sim') else 131.293 * 1.6605e-27,
+                                is_axisymmetric=getattr(self.sim, 'is_axisymmetric', False) if hasattr(self, 'sim') else False,
+                                geometry=getattr(self.sim, 'geometry', 'half_hole') if hasattr(self, 'sim') else 'half_hole',
+                            )
+                            p_eff_val = _opt_float(p_eff_val)
+                            p_max_val = _opt_float(p_max_val)
+                            p_frac_val = _opt_float(p_frac_val)
+                        except Exception:
+                            pass
+
+                    e_tot_val = _opt_float(info.get("total_energy_J"))
+                    if e_tot_val is None and info.get("energy_history_tot"):
+                        e_tot_val = _opt_float(info["energy_history_tot"][-1])
+
+                    q_net_val = _opt_float(info.get("total_charge_C", info.get("net_charge_C")))
+                    if q_net_val is None and info.get("charge_history_q_net"):
+                        q_net_val = _opt_float(info["charge_history_q_net"][-1])
+
+                    fe_val = _opt_float(info.get("field_energy_J"))
+                    if fe_val is None and info.get("energy_history_fe"):
+                        fe_val = _opt_float(info["energy_history_fe"][-1])
+
                 row = {
                     "scenario_idx": scen_num,
                     "param_id": param_id,
                     "parameter_value": float(info.get("parameter_value", val)),
                     "steady_state_reached": bool(info.get("steady_state_reached", False)),
                     "max_iters_hit": None,
-                    "steady_iterations": int(info.get("iter", 0)),
-                    "computation_time_s": float(info.get("computation_time_s", 0.0)),
-                    "t_sim_us": float(info.get("t_sim_us", 0.0)),
-                    "saddle_potential_V": float(info.get("min_pot", 0.0)),
-                    "divergence_deg": float(info.get("div", 0.0)),
-                    "divergence_2nd_plane_deg": float(info.get("div_mid", 0.0)),
+                    "steady_iterations": scen_iter,
+                    "computation_time_s": float(info.get("computation_time_s", 0.0) or 0.0),
+                    "t_sim_us": t_sim_val,
+                    "saddle_potential_V": saddle_val,
+                    "divergence_deg": div_val,
+                    "divergence_2nd_plane_deg": div_mid_val,
                     "exit_ion_current_A": i_exit_val,
-                    "perveance_effective": float(p_eff_val),
-                    "perveance_max": float(p_max_val),
-                    "perveance_fraction": float(p_frac_val),
-                    "transparency": float(info.get("transparency", 0.0)),
-                    "total_energy_J": 0.0,
-                    "net_charge_C": 0.0,
+                    "perveance_effective": p_eff_val,
+                    "perveance_max": p_max_val,
+                    "perveance_fraction": p_frac_val,
+                    "transparency": trans_val,
+                    "total_energy_J": e_tot_val,
+                    "total_charge_C": q_net_val,
+                    "field_energy_J": fe_val,
                     "T_grids_K": list(t_grids_k_info),
                     "T_grids_C": list(t_grids_c_info),
                     **grid_temps_info,

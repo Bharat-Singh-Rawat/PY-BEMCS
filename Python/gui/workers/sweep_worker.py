@@ -119,6 +119,7 @@ class ParallelSweepWorker(QThread):
         self.pause_files = {}
         self.trk_files = {}
         self.final_status_dict = {}
+        self._state_cache = {}
         self.final_tracking_buffers = {}
         self._paused_scenarios = set()
 
@@ -461,7 +462,7 @@ class ParallelSweepWorker(QThread):
         for scen_num, sf in getattr(self, 'state_files', {}).items():
             st = self._read_cached_pickle(sf + ".meta", self._meta_mtimes, self._meta_cache)
             if st is None:
-                st = self._read_cached_pickle(sf, self._state_mtimes, self.final_status_dict)
+                st = self._read_cached_pickle(sf, self._state_mtimes, getattr(self, '_state_cache', {}))
             if st is not None:
                 st_copy = dict(st)
                 self._apply_worker_flags(scen_num, st_copy)
@@ -482,15 +483,22 @@ class ParallelSweepWorker(QThread):
     def get_status_dict(self):
         """Thread-safe snapshot dictionary of all scenario execution states."""
         res = dict(getattr(self, 'final_status_dict', {}))
+        state_cache = getattr(self, '_state_cache', None)
+        if state_cache is None:
+            state_cache = {}
+            self._state_cache = state_cache
         for scen_num, sf in getattr(self, 'state_files', {}).items():
-            st = self._read_cached_pickle(sf, self._state_mtimes, self.final_status_dict)
+            st = self._read_cached_pickle(sf, self._state_mtimes, state_cache)
             meta = self._read_cached_pickle(sf + ".meta", self._meta_mtimes, self._meta_cache)
             if st is None and meta is not None:
                 st = dict(meta)
-            elif st is not None and meta is not None and meta.get("iter", 0) > st.get("iter", 0):
+            elif st is not None and meta is not None and (
+                meta.get("iter", 0) > st.get("iter", 0)
+                or (meta.get("iter", 0) == st.get("iter", 0) and meta.get("iter", 0) > 0)
+            ):
                 st = dict(st)
                 for mk, mv in meta.items():
-                    if mv is not None:
+                    if mv is not None or mk not in st:
                         st[mk] = mv
             if st is not None:
                 self._apply_worker_flags(scen_num, st)
