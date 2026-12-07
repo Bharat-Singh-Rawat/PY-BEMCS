@@ -407,12 +407,19 @@ class SubgridManager:
                 has_any = mask.any(axis=1)
                 last_cols = np.array([np.where(mask[iy])[0][-1] if has_any[iy] else 0 for iy in range(sim.ny)])
                 iy_valid = np.where(has_any)[0]
-                y_sim = sim.y_coords[iy_valid]
-                # Interpolate subgrid depth onto sim y_coords
-                d_interp = np.interp(y_sim, y_dn, d_dn, left=0.0, right=0.0)
-                for k, iy in enumerate(iy_valid):
-                    col = last_cols[iy]
-                    sim.eroded_depth[iy, col] = max(sim.eroded_depth[iy, col], d_interp[k])
+                if len(iy_valid) > 0:
+                    y_sim = sim.y_coords[iy_valid]
+                    # Interpolate smooth regions and also preserve narrow sub-cell spikes
+                    d_interp = np.interp(y_sim, y_dn, d_dn, left=0.0, right=0.0)
+                    for k, iy in enumerate(iy_valid):
+                        col = last_cols[iy]
+                        sim.eroded_depth[iy, col] = max(sim.eroded_depth[iy, col], d_interp[k])
+                    nz_idx = np.where(d_dn > 0.0)[0]
+                    for m in nz_idx:
+                        k = int(np.argmin(np.abs(y_sim - y_dn[m])))
+                        iy = iy_valid[k]
+                        col = last_cols[iy]
+                        sim.eroded_depth[iy, col] = max(sim.eroded_depth[iy, col], d_dn[m])
 
     def get_groove_profile(self, grid_idx, face='downstream'):
         """Return continuous (y_mm, depth_um) for high-resolution plotting."""

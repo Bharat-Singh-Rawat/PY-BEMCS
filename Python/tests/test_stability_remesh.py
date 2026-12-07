@@ -137,6 +137,16 @@ def test_periodic_plume_remesh_in_step():
     sim.adaptive_remesh_enabled = True
     sim.remesh_interval_iterations = 10
 
+    # Populate ions spanning the plume so all-zone remesh calibration is not deferred
+    sim.num_p = 30
+    x_plume_start = float(getattr(sim, 'plume_x_start', 2.6))
+    sim.p_x[:30] = np.linspace(x_plume_start + 0.05, sim.Lx - 0.05, 30)
+    sim.p_y[:30] = np.linspace(0.05, 0.5, 30)
+    sim.p_vx[:30] = 1.5e4
+    sim.p_vy[:30] = 0.0
+    sim.p_vz[:30] = 0.0
+    sim.p_isCEX[:30] = False
+
     # Advance to iter 9
     sim.iteration = 9
     sim.step(params)
