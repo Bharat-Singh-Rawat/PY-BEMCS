@@ -617,12 +617,13 @@ class DomainMixin:
             effective_ppc = max(10.0, min(self.target_ppc, self.target_ppc * budget_scale))
             modulated_budget = True
 
-        base_weight = bohm_factor * n0 * avg_cell_vol / effective_ppc
-        w_presheath_budget = n_real_presheath / MAX_PARTICLE_BUDGET
+        if not preserve_state or not (getattr(self, 'macro_weight', 0.0) > 0.0):
+            base_weight = bohm_factor * n0 * avg_cell_vol / effective_ppc
+            w_presheath_budget = n_real_presheath / MAX_PARTICLE_BUDGET
 
-        self.macro_weight = max(base_weight, w_presheath_budget, 1.0)
-        self.effective_ppc = effective_ppc
-        self.max_particle_budget = MAX_PARTICLE_BUDGET
+            self.macro_weight = max(base_weight, w_presheath_budget, 1.0)
+            self.effective_ppc = effective_ppc
+            self.max_particle_budget = MAX_PARTICLE_BUDGET
 
         # Pre-flight Downstream Plume Memory Check & Advisory Warning
         total_cells = self.nx * self.ny
