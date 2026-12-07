@@ -289,7 +289,12 @@ class DigitalTwinApp(
 
             if (has_sim_data or has_sweep_data) and not is_saved:
                 import os
-                if os.environ.get("QT_QPA_PLATFORM") == "offscreen" or os.environ.get("PYTEST_CURRENT_TEST"):
+                is_headless_test = (
+                    os.environ.get("QT_QPA_PLATFORM") == "offscreen"
+                    or os.environ.get("PYTEST_CURRENT_TEST")
+                )
+                # Allow tests that explicitly mock QMessageBox to exercise the save prompt
+                if is_headless_test and isinstance(QMessageBox, type):
                     pass
                 else:
                     msg_box = QMessageBox(self)

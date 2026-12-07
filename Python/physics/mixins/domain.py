@@ -814,7 +814,8 @@ class DomainMixin:
             # Only adapt when cell spacing was constrained by geometry/E-field (low-density regime)
             orig_dxy = getattr(self, "_original_dxy_mm", None)
             is_low_density = (ratio_debye is not None and orig_dxy is not None and (orig_dxy > self.dx * 1.05)) or (ratio_debye is None)
-            if not compliant and is_low_density and not getattr(self, "_efield_refinement_active", False):
+            refine_iters = getattr(self, "_efield_refinement_iters", 0)
+            if not compliant and is_low_density and refine_iters < 3:
                 refine_x = min(2.5, max(1.0, 1.25 * max_jump_x / max_jump_allowed))
                 refine_y = min(2.5, max(1.0, 1.25 * max_jump_y / max_jump_allowed))
                 if refine_x > 1.10 or refine_y > 1.10:
@@ -823,10 +824,15 @@ class DomainMixin:
                         f"exceeds target {max_jump_allowed*100:.0f}%. Adapting mesh (refine_x={refine_x:.2f}, refine_y={refine_y:.2f})."
                     )
                     self._efield_refinement_active = True
-                    self.dx = self.dx / refine_x
-                    self.dy = self.dy / refine_y
-                    self.build_domain(params, preserve_state=preserve_state)
-                    self._efield_refinement_active = False
+                    self._efield_refinement_iters = refine_iters + 1
+                    try:
+                        self.dx = self.dx / refine_x
+                        self.dy = self.dy / refine_y
+                        self.build_domain(params, preserve_state=preserve_state)
+                    finally:
+                        if refine_iters == 0:
+                            self._efield_refinement_active = False
+                            self._efield_refinement_iters = 0
                     return
         else:
             self.last_max_efield_jump_x = 0.0
