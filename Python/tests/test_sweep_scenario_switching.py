@@ -38,10 +38,14 @@ class MockLine:
     def __init__(self):
         self.xdata = []
         self.ydata = []
+        self.marker = None
 
     def set_data(self, x, y):
         self.xdata = list(x)
         self.ydata = list(y)
+
+    def set_marker(self, marker):
+        self.marker = marker
 
 
 class MockLabel:

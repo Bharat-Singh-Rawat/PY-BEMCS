@@ -1220,8 +1220,8 @@ class SweepMixin:
             if not hasattr(self, 'sweep_monitor_timer') or self.sweep_monitor_timer is None:
                 self.sweep_monitor_timer = QTimer(self)
                 self.sweep_monitor_timer.timeout.connect(self._on_sweep_monitor_tick)
-        if not self.sweep_monitor_timer.isActive():
-            self.sweep_monitor_timer.start(250)
+            if not self.sweep_monitor_timer.isActive():
+                self.sweep_monitor_timer.start(250)
 
             val_str = (
                 format_sci_value(selected_val)
@@ -2739,14 +2739,21 @@ class SweepMixin:
             self.lbl_temp.setText("Grid Temps: " + t_str)
 
         # 3. Update status and metrics labels
-        t_us = info.get("t_sim_us", 0.0)
-        scenario_iter = info.get("iter", info.get("steady_iterations", 0))
-        div = info.get("div", info.get("divergence_deg", 0.0))
-        div_mid = info.get("div_mid", info.get("divergence_2nd_plane_deg", 0.0))
-        i_exit = info.get("exit_ion_current_A", 0.0)
-        trans = info.get("transparency", 0.0)
-        status_tag = info.get("status", "unknown").upper()
-        p_eff = info.get("perveance_effective", info.get("Peffective", 0.0))
+        t_us = info.get("t_sim_us")
+        t_us = float(t_us) if t_us is not None else 0.0
+        scenario_iter = info.get("iter", info.get("steady_iterations"))
+        scenario_iter = int(scenario_iter) if scenario_iter is not None else 0
+        div = info.get("div", info.get("divergence_deg"))
+        div = float(div) if div is not None else 0.0
+        div_mid = info.get("div_mid", info.get("divergence_2nd_plane_deg"))
+        div_mid = float(div_mid) if div_mid is not None else 0.0
+        i_exit = info.get("exit_ion_current_A")
+        i_exit = float(i_exit) if i_exit is not None else 0.0
+        trans = info.get("transparency")
+        trans = float(trans) if trans is not None else 0.0
+        status_tag = (info.get("status") or "unknown").upper()
+        p_eff = info.get("perveance_effective", info.get("Peffective"))
+        p_eff = float(p_eff) if p_eff is not None else 0.0
 
         comp_s = info.get("computation_time_s")
         comp_str = f" | Wall Time: {format_comp_duration(comp_s)}" if (comp_s is not None and np.isfinite(comp_s) and comp_s > 0) else ""

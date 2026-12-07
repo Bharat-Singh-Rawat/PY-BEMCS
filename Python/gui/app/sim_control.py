@@ -272,7 +272,13 @@ class SimControlMixin:
             or getattr(self, 'is_sweep_active', False)
             or (getattr(self, 'sweep_config', None) is not None)
         )
-        single_scenario_build = is_in_sweep and (not _from_sweep_all) and (not force)
+        single_scenario_build = (
+            is_in_sweep
+            and (not _from_sweep_all)
+            and (not force)
+            and getattr(self, '_sweep_domain_built', False)
+            and (not getattr(self, '_grid_count_modified_since_build', False))
+        )
 
         if not force:
             blocked_msg = None

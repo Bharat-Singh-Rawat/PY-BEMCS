@@ -496,7 +496,7 @@ class TestSweepDialogs(unittest.TestCase):
         self.assertEqual(dlg.table.item(1, 6).text(), "13.80")
         self.assertEqual(dlg.table.item(1, 7).text(), "10.20")
         self.assertEqual(dlg.table.item(2, 6).text(), "12.50")
-        self.assertEqual(dlg.table.item(2, 7).text(), "0.00")
+        self.assertEqual(dlg.table.item(2, 7).text(), "N/A")
 
         # Test CSV export
         with tempfile.NamedTemporaryFile("w+", delete=False, suffix=".csv") as tmp:
@@ -2341,10 +2341,8 @@ class TestSweepMixinAppIntegration(unittest.TestCase):
         self.assertAlmostEqual(self.win.sim.upstream_gap_mm, 1.255, places=3)
         self.assertAlmostEqual(self.win.sim.grid_x_starts[0], 1.255, places=3)
         lx_1 = self.win.sim.Lx
-        expected_neut_1 = round(
-            self.win.sim.grid_x_ends[-1] + 0.9 * (lx_1 - self.win.sim.grid_x_ends[-1]), 3
-        )
-        self.assertAlmostEqual(self.win.inputs["neut_x"].value(), expected_neut_1, places=3)
+        expected_neut_dist_1 = round(0.9 * (lx_1 - self.win.sim.grid_x_ends[-1]), 3)
+        self.assertAlmostEqual(self.win.inputs["neut_x"].value(), expected_neut_dist_1, places=3)
 
         # Preview Scenario 2 (smaller gap = 0.455 mm): domain geometry & neut_x shrink cleanly
         self.win.combo_sweep_scenario.setCurrentIndex(1)
@@ -2355,11 +2353,12 @@ class TestSweepMixinAppIntegration(unittest.TestCase):
         self.assertAlmostEqual(d2["grid_x_starts"][0], 0.455, places=3)
         self.assertAlmostEqual(lx_1 - d2["Lx"], 0.8, places=3)
         self.assertAlmostEqual(self.win.ax_live.get_xlim()[1], d2["Lx"], places=3)
+        expected_neut_dist_2 = round(0.9 * (d2["Lx"] - d2["grid_x_ends"][-1]), 3)
         expected_neut_2 = round(
             d2["grid_x_ends"][-1] + 0.9 * (d2["Lx"] - d2["grid_x_ends"][-1]), 3
         )
         self.assertAlmostEqual(d2["params"]["neut_x"], expected_neut_2, places=3)
-        self.assertAlmostEqual(self.win.inputs["neut_x"].value(), expected_neut_2, places=3)
+        self.assertAlmostEqual(self.win.inputs["neut_x"].value(), expected_neut_dist_2, places=3)
 
         # Switch back to Scenario 1 and verify sequential advance_sweep_scenario downward transition
         self.win.combo_sweep_scenario.setCurrentIndex(0)
@@ -2375,8 +2374,8 @@ class TestSweepMixinAppIntegration(unittest.TestCase):
         self.assertAlmostEqual(self.win.sim.upstream_gap_mm, 0.455, places=3)
         self.assertAlmostEqual(self.win.sim.grid_x_starts[0], 0.455, places=3)
         self.assertAlmostEqual(lx_1 - self.win.sim.Lx, 0.8, places=3)
-        self.assertAlmostEqual(self.win._last_auto_neut_x, expected_neut_2, places=3)
-        self.assertAlmostEqual(self.win.inputs["neut_x"].value(), expected_neut_2, places=3)
+        self.assertAlmostEqual(self.win._last_auto_neut_x, expected_neut_dist_2, places=3)
+        self.assertAlmostEqual(self.win.inputs["neut_x"].value(), expected_neut_dist_2, places=3)
         self.win.exit_sweep(confirm_choice="no")
 
     def test_build_domain_validates_all_grids_uniformly(self):
@@ -3176,11 +3175,11 @@ class TestSweepMixinAppIntegration(unittest.TestCase):
         self.assertFalse(self.win.btn_build_sweep_domain.isHidden())
         self.assertTrue(self.win.btn_build_sweep_domain.isEnabled())
 
-        # 1. Build sweep domain -> builds sweep and disables button until Pause Sweep
+        # 1. Build sweep domain -> builds sweep and keeps button enabled until sweep starts
         ok = self.win.build_sweep_domain(force=False)
         self.assertTrue(ok)
         self.assertTrue(self.win._sweep_domain_built)
-        self.assertFalse(self.win.btn_build_sweep_domain.isEnabled())
+        self.assertTrue(self.win.btn_build_sweep_domain.isEnabled())
 
         # 2. Customize Scenario 2 on left panel and click left '1. BUILD DOMAIN'
         self.win.combo_sweep_scenario.setCurrentIndex(1)
