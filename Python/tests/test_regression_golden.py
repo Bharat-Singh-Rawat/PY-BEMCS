@@ -151,6 +151,23 @@ def compare(name):
 
 
 def test_golden_regression():
+    from physics import backend as _backend
+    if getattr(_backend, "USE_TAICHI", False):
+        import subprocess
+        env = dict(os.environ)
+        env["PYBEMCS_FORCE_CPU"] = "1"
+        proc = subprocess.run(
+            [sys.executable, os.path.abspath(__file__)],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        assert proc.returncode == 0, (
+            f"Physics regression detected in isolated CPU subprocess:\n"
+            f"{proc.stdout}\n{proc.stderr}"
+        )
+        return
+
     failures = {}
     for name in SCENARIOS:
         probs = compare(name)
