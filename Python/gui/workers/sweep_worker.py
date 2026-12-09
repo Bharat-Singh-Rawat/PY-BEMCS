@@ -84,6 +84,7 @@ class ParallelSweepWorker(QThread):
         self.total_computation_time_s = 0.0
         self._canceled = False
         self._state_mtimes = {}
+        self._state_cache = {}
         self._meta_mtimes = {}
         self._meta_cache = {}
         self._executor = None
@@ -452,17 +453,21 @@ class ParallelSweepWorker(QThread):
         """Fast lightweight status dictionary (<500 B per scenario) for dropdown updates."""
         res = {}
         for k, v in getattr(self, 'final_status_dict', {}).items():
-            if isinstance(v, dict):
+            if isinstance(k, int) and isinstance(v, dict):
                 res[k] = {
                     "status": v.get("status", "queued"),
                     "iter": v.get("iter", 0),
                     "computation_time_s": v.get("computation_time_s", 0.0),
                     "held": v.get("held", False),
                 }
+        state_cache = getattr(self, '_state_cache', None)
+        if state_cache is None:
+            state_cache = {}
+            self._state_cache = state_cache
         for scen_num, sf in getattr(self, 'state_files', {}).items():
             st = self._read_cached_pickle(sf + ".meta", self._meta_mtimes, self._meta_cache)
             if st is None:
-                st = self._read_cached_pickle(sf, self._state_mtimes, getattr(self, '_state_cache', {}))
+                st = self._read_cached_pickle(sf, self._state_mtimes, state_cache)
             if st is not None:
                 st_copy = dict(st)
                 self._apply_worker_flags(scen_num, st_copy)
@@ -472,7 +477,11 @@ class ParallelSweepWorker(QThread):
     def get_active_scenario_state(self, scen_num):
         """Read full snapshot state only for the single scenario currently viewed in the GUI."""
         sf = getattr(self, 'state_files', {}).get(scen_num)
-        st = self._read_cached_pickle(sf, self._state_mtimes, self.final_status_dict)
+        state_cache = getattr(self, '_state_cache', None)
+        if state_cache is None:
+            state_cache = {}
+            self._state_cache = state_cache
+        st = self._read_cached_pickle(sf, self._state_mtimes, state_cache)
         if st is None:
             st = self.final_status_dict.get(scen_num)
         if st is not None:
@@ -492,14 +501,14 @@ class ParallelSweepWorker(QThread):
             meta = self._read_cached_pickle(sf + ".meta", self._meta_mtimes, self._meta_cache)
             if st is None and meta is not None:
                 st = dict(meta)
-            elif st is not None and meta is not None and (
-                meta.get("iter", 0) > st.get("iter", 0)
-                or (meta.get("iter", 0) == st.get("iter", 0) and meta.get("iter", 0) > 0)
-            ):
-                st = dict(st)
-                for mk, mv in meta.items():
-                    if mv is not None or mk not in st:
-                        st[mk] = mv
+            elif st is not None and meta is not None:
+                meta_iter = meta.get("iter") or 0
+                st_iter = st.get("iter") or 0
+                if meta_iter > st_iter or (meta_iter == st_iter and meta_iter > 0):
+                    st = dict(st)
+                    for mk, mv in meta.items():
+                        if mv is not None or mk not in st:
+                            st[mk] = mv
             if st is not None:
                 self._apply_worker_flags(scen_num, st)
                 res[scen_num] = st

@@ -77,7 +77,7 @@ class SweepMixin:
         if hasattr(self, 'parallel_sweep_worker') and self.parallel_sweep_worker is not None:
             worker_dict = self.parallel_sweep_worker.get_status_dict()
             for k, v in worker_dict.items():
-                if v and (v.get("iter", 0) > 0 or v.get("status") in ("running", "paused", "done")):
+                if v and ((v.get("iter") or 0) > 0 or v.get("status") in ("running", "paused", "done")):
                     status_dict[k] = v
                 elif k not in status_dict:
                     status_dict[k] = v
@@ -347,7 +347,7 @@ class SweepMixin:
         divs_mid = info.get("div_mid_history")
         ebs = info.get("ebs_history")
 
-        if not iters and info.get("iter", 0) > 0 and (info.get("div") is not None or info.get("div_mid") is not None):
+        if not iters and (info.get("iter") or 0) > 0 and (info.get("div") is not None or info.get("div_mid") is not None):
             iters = [info.get("iter", 0)]
             divs = [info.get("div", 0.0)]
             divs_mid = [info.get("div_mid", 0.0)]
@@ -1889,7 +1889,7 @@ class SweepMixin:
             status_dict.update(self._sweep_status_dict)
         if light_status_dict is not None:
             for k, v in light_status_dict.items():
-                if v and (v.get("iter", 0) > 0 or v.get("status") in ("running", "paused", "done")):
+                if v and ((v.get("iter") or 0) > 0 or v.get("status") in ("running", "paused", "done")):
                     status_dict[k] = v
                 elif k not in status_dict:
                     status_dict[k] = v
@@ -1900,7 +1900,7 @@ class SweepMixin:
                 else self.parallel_sweep_worker.get_status_dict()
             )
             for k, v in worker_dict.items():
-                if v and (v.get("iter", 0) > 0 or v.get("status") in ("running", "paused", "done")):
+                if v and ((v.get("iter") or 0) > 0 or v.get("status") in ("running", "paused", "done")):
                     status_dict[k] = v
                 elif k not in status_dict:
                     status_dict[k] = v
@@ -2568,7 +2568,7 @@ class SweepMixin:
                     pad = max(15.0, abs(max_v - min_v) * 0.15)
                     self.ax_ebs.set_ylim(min_v - pad, max_v + pad)
         else:
-            div_val = info.get("div", 0.0)
+            div_val = float(info.get("div") or 0.0)
             if hasattr(self, 'line_div'):
                 self.line_div.set_data([], [])
             if hasattr(self, 'line_div_mid'):
@@ -3081,7 +3081,7 @@ class SweepMixin:
             self._sync_sim_domain_from_scenario_data(d_data, info=info)
 
             # Sync current iteration for the selected scenario
-            scen_iter = int(info.get("iter", info.get("steady_iterations", 0)))
+            scen_iter = int(info.get("iter") or info.get("steady_iterations") or 0)
             if scen_iter > 0:
                 self.sim.iteration = scen_iter
 
